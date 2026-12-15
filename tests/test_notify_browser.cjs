@@ -6,12 +6,16 @@ const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
 
-const folder = path.join(__dirname, "../web_notifications");
+const crypto = require("node:crypto");
+const hash = text => crypto.createHash("sha256").update(text).digest();
+const phoneCode = "0123456789ABCDEF";
 const types = {js: "application/javascript", css: "text/css", html: "text/html",
                png: "image/png", webmanifest: "application/manifest+json"};
 
 function localSite(posts) {
   return http.createServer((req, res) => {
+    const folder = path.join(__dirname, req.url.startsWith("/phone/") ?
+      "../mobile/public/phone" : "../web_notifications");
     const file = req.url.split("/").pop() || "index.html";
     const origin = "http://" + req.headers.host;
     res.setHeader("Cache-Control", "no-store");
@@ -22,7 +26,7 @@ function localSite(posts) {
     if (file === "key") {
       return res.end(JSON.stringify({publicKey: Buffer.alloc(65, 4).toString("base64url"), origin}));
     }
-    if (file === "subscribe" || file === "unsubscribe") {
+    if (["subscribe", "unsubscribe", "lookup", "finish"].includes(file)) {
       let body = "";
       req.on("data", chunk => { body += chunk; });
       req.on("end", () => {
@@ -30,6 +34,11 @@ function localSite(posts) {
             !req.headers["content-length"]) res.statusCode = 400;
         const data = JSON.parse(body);
         posts.push([file, data]);
+        if (file === "lookup" || file === "finish") {
+          if (data.id !== hash("id:" + phoneCode).toString("hex")) res.statusCode = 404;
+          return res.end(JSON.stringify(file === "lookup" ?
+            {publicKey: Buffer.alloc(65, 4).toString("base64url")} : {ok: true}));
+        }
         if (data.code === "0000000000") res.statusCode = 403;
         res.end(JSON.stringify({ok: res.statusCode === 200}));
       });
@@ -117,6 +126,52 @@ test("Device pairing page", async t => {
         assert.deepEqual(posts[1], ["unsubscribe", {endpoint: "dummy", auth: "test"}]);
       }
       assert.deepEqual(failures, []);
+    });
+  }
+
+  const phone = new URL("/phone/", url).href;
+  for (const mode of ["iphone", "ios-installed", "android", "expired"]) {
+    await t.test("Laptop to phone / " + mode, async subtest => {
+      posts.length = 0;
+      const apple = mode === "iphone" || mode === "ios-installed";
+      const page = await browser.newPage({...playwright.devices[apple ? "iPhone 13" : "Pixel 7"],
+                                          viewport: {width: 320, height: 568}});
+      subtest.after(() => page.close());
+      page.setDefaultTimeout(5000);
+      await page.addInitScript(simulate, mode);
+      await page.goto(phone + (mode === "android" ? "#" + phoneCode : ""));
+      await page.waitForFunction(() => !document.querySelector("#status").textContent.includes("Проверяем"));
+      assert.equal(page.url(), phone);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+      assert.equal(await page.isVisible("#install"), mode === "iphone");
+      assert.deepEqual(posts, []);
+      if (mode === "iphone") return;
+      assert.equal(await page.evaluate(async () => (await navigator.serviceWorker.ready).scope), phone);
+      if (mode !== "android") {
+        await page.fill("#code", mode === "expired" ? "Z".repeat(16) : "0123-4567-89ab-cdef");
+      }
+      await page.locator("#enable").click();
+      await page.waitForSelector(mode === "expired" ? "#status.error" : "#status.ok");
+      assert.equal(await page.evaluate(() => window.gesture), true);
+      if (mode === "expired") {
+        assert.equal(posts.length, 1);
+        assert.equal(await page.isVisible("form"), true);
+        return;
+      }
+      assert.equal(await page.locator("#code").inputValue(), "");
+      assert.deepEqual(posts.map(([action]) => action), ["lookup", "finish"]);
+      assert.doesNotMatch(JSON.stringify(posts), /0123456789ABCDEF|dummy/);
+      const {id, box} = posts[1][1];
+      assert.equal(id, hash("id:" + phoneCode).toString("hex"));
+      const bytes = Buffer.from(box, "base64url");
+      const aes = crypto.createDecipheriv("aes-256-gcm", hash("key:" + phoneCode), bytes.subarray(0, 12));
+      aes.setAAD(Buffer.from(id));
+      aes.setAuthTag(bytes.subarray(-16));
+      const data = Buffer.concat([aes.update(bytes.subarray(12, -16)), aes.final()]);
+      assert.deepEqual(JSON.parse(data.toString()), {endpoint: "dummy", keys: {auth: "test"}});
+      await page.locator("#disconnect").click();
+      await page.waitForSelector("#disconnect", {state: "hidden"});
+      assert.equal(await page.isVisible("form"), true);
     });
   }
 });

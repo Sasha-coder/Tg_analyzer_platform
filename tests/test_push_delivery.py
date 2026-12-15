@@ -74,6 +74,22 @@ class WebPushTests(unittest.TestCase):
     def dispatch(self):
         push.dispatch_due(self.path, self.vapid, "mailto:admin@example.org")
 
+    def test_phone_confirmation_is_private_and_does_not_consume_a_reminder(self):
+        for sub in (self.apple, subscription("fcm.googleapis.com/fcm/send")):
+            with self.subTest(provider=sub["endpoint"].split("/")[2]):
+                self.assertTrue(push.confirm_phone(sub, self.vapid, "https://github.com"))
+                call = self.http.call_args
+                self.assertEqual(call.args[1], sub["endpoint"])
+                self.assertFalse(call.kwargs["allow_redirects"])
+                self.assertNotIn(b'"test"', call.kwargs["data"])
+        self.assertEqual(self.http.call_count, 2)
+        self.dispatch()
+        self.assertEqual(self.http.call_count, 3)
+        self.http.return_value = response(410)
+        self.assertFalse(push.confirm_phone(self.apple, self.vapid, "https://github.com"))
+        self.http.side_effect = requests.Timeout()
+        self.assertFalse(push.confirm_phone(self.apple, self.vapid, "https://github.com"))
+
     def test_device_ownership_permissions_and_validation(self):
         endpoint = self.apple["endpoint"]
         push.subscribe(self.path, "first", self.apple)

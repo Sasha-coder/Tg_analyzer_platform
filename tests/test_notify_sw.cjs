@@ -9,7 +9,7 @@ const worker = fs.readFileSync(path.join(__dirname, "../web_notifications/sw.js"
 const revision = "a".repeat(32);
 const base = "https://radar.example/#/dashboard/reminder";
 
-function fixture() {
+function fixture(source = worker) {
   const events = {};
   const notifications = [];
   const windows = [];
@@ -19,9 +19,9 @@ function fixture() {
     registration: {
       async showNotification(title, options) { notifications.push({title, ...options}); }
     },
-    clients: {async openWindow(url) { windows.push(url); }}
+    clients: {async matchAll() { return []; }, async openWindow(url) { windows.push(url); }}
   };
-  vm.runInNewContext(worker, {URL, self});
+  vm.runInNewContext(source, {URL, self});
   async function send(type, fields) {
     let pending;
     events[type]({...fields, waitUntil(task) { pending = task; }});
@@ -58,5 +58,24 @@ for (const [label, payload, expected] of [
     await send("notificationclick", {notification});
     assert.equal(closed, true);
     assert.deepEqual(windows, [expected]);
+  });
+}
+
+const phoneWorker = fs.readFileSync(path.join(__dirname, "../mobile/public/phone/sw.js"), "utf8");
+for (const [kind, payload, expected] of [
+  ["test", {kind: "test"}, "Телефон подключён"],
+  ["reminder", {id: 5, revision, text: "private"}, "Пора вернуться"],
+  ["reminder", {kind: "https://other.example", revision: "private"}, "Пора вернуться"],
+]) {
+  test("Phone notification: " + kind + (payload.revision === "private" ? " fallback" : ""), async () => {
+    const {send, notifications, windows} = fixture(phoneWorker);
+    await send("push", {data: {json: () => payload}});
+    assert.equal(notifications.length, 1);
+    const notification = notifications[0];
+    assert.ok(notification.body.includes(expected));
+    assert.doesNotMatch(JSON.stringify(notification), /private|other.example/);
+    notification.close = () => {};
+    await send("notificationclick", {notification});
+    assert.deepEqual(windows, ["https://radar.example/phone/?notice=" + kind]);
   });
 }
