@@ -1,0 +1,69 @@
+* { box-sizing: border-box }
+body {
+  margin: 0;
+  padding: max(16px, env(safe-area-inset-top)) 12px max(16px, env(safe-area-inset-bottom));
+  font: 16px/1.5 system-ui, sans-serif;
+  color: #14213d;
+  background: #eef1f4;
+}
+main { max-width: 478px; margin: min(5vh, 60px) auto }
+header {
+  background: #14213d;
+  color: white;
+  display: flex;
+  align-items: center;
+  font-size: 19px;
+  font-weight: 650;
+  gap: 7px;
+  padding: 10px clamp(12px, 5vw, 26px);
+  border-radius: 18px 18px 0 0;
+}
+section {
+  background: white;
+  padding: clamp(18px, 5vw, 32px);
+  border-radius: 0 0 18px 18px;
+  box-shadow: 0 8px 20px #14213d0b;
+}
+h1 { margin: 0; font-size: clamp(21px, 5.7vw, 26px); line-height: 1.24; letter-spacing: -.025em }
+h2 { font-size: 18px; margin: 24px 0 0 }
+p { margin: 10px 0 0; color: #475569 }
+ol { padding-left: 1.4em; margin: 12px 0 }
+li { padding-left: 4px; margin: .55em 0 }
+li::marker { color: #0e737b; font-weight: 650 }
+form { margin-top: 20px; border-top: 1px solid #d8dee6; padding-top: 8px }
+#guide { color: inherit; margin-bottom: 18px; font-size: 15px }
+label { font-weight: 600; font-size: 15px }
+input, button {
+  width: 100%;
+  min-height: 48px;
+  border-radius: 10px;
+  border: 1px solid #9faab8;
+  font: inherit;
+  color: inherit;
+  padding: 10px 12px;
+}
+input { margin-top: 6px; font-size: 20px; letter-spacing: .24em; font-variant-numeric: tabular-nums }
+input::placeholder { font-size: 16px; letter-spacing: normal; color: #64748b }
+button {
+  background: #0c747c;
+  cursor: pointer;
+  margin-top: 14px;
+  font-weight: 600;
+  color: white;
+  border-color: transparent;
+  touch-action: manipulation;
+}
+button.secondary { background: white; border-color: #9faab8; color: #14213d }
+button:disabled { opacity: .7; cursor: wait }
+button:not(:disabled):hover { filter: brightness(.93) }
+:focus-visible { outline: 3px solid #2563eb; outline-offset: 3px }
+#status:not(:empty) { margin-top: 16px; font-size: 15px }
+#status:empty { margin: 0 }
+#status.error { color: #982c2c }
+#status.ok { color: #07695d; font-weight: 500 }
+.note { margin-top: 20px; font-size: 14px; color: #536174 }
+footer { text-align: center; margin: 12px 0 }
+a { color: #096972; text-underline-offset: .2em; display: inline-block; padding: 10px 0 }
+@media (max-width: 520px), (max-height: 700px) {
+  main { margin: 0 auto }
+}

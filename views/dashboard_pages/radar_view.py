@@ -4,6 +4,7 @@ import flet as ft
 
 import config
 from context import Account, SessionExpired
+from views.dashboard_pages.reminder_view import display_time, edit_reminder
 from views.ui import (GREEN, KIND_LABELS, LEVEL_COLORS, LEVEL_LABELS, LINE, NAVY, RED, SURFACE, TEAL, card,
                       empty_state, error_state, error_text, hint, message_list, muted, report_error, short, snack, title)
 
@@ -16,10 +17,11 @@ class RadarView(ft.Column):
     TABS = ["Сводка дня", "Важное", "Дедлайны", "Без ответа", "Поиск", "Участники"]
     SEARCH_EXAMPLES = ["дедлайн", "экзамен", "перенос", "ведомость", "ДЗ"]
 
-    def __init__(self, page: ft.Page, account: Account):
+    def __init__(self, page: ft.Page, account: Account, changed=None):
         super().__init__(expand=True, spacing=12)
         self.app_page = page
         self.account = account
+        self.reminders_changed = changed or self.refresh
         self.day_query = None
         self.important_days = str(config.IMPORTANT_DEFAULT_DAYS)
         self.deadlines_all = False
@@ -28,7 +30,9 @@ class RadarView(ft.Column):
         self.search_query = ""
 
         self.body = ft.Container(expand=True)
-        self.tabs = ft.Tabs(selected_index=0, animation_duration=150, on_change=self.on_tab,
+        initial = 2 if page.route == "/dashboard/radar/deadlines" else 0
+        self.tabs = ft.Tabs(scrollable=True, height=50, selected_index=initial,
+                            animation_duration=150, on_change=self.on_tab,
                             tabs=[ft.Tab(text=name) for name in self.TABS])
         self.rescore_button = ft.IconButton("refresh", tooltip="Пересчитать оценки (после правки config.py)",
                                             on_click=self.rescore)
@@ -38,15 +42,17 @@ class RadarView(ft.Column):
         else:
             subtitle = (f"{totals['messages']} сообщений из {totals['chats']} чат(ов), "
                         f"с {totals['first']} по {totals['last']}")
-        header = ft.Row([title("Радар"), muted(subtitle, 13), ft.Container(expand=True), self.rescore_button],
-                        spacing=14, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+        summary = muted(subtitle, 13)
+        summary.expand = True
+        header = ft.Row([title("Радар"), summary, self.rescore_button], spacing=12,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER)
         if totals is None:
             self.controls = [header, empty_state(
                 "Загрузите экспорт чата из Telegram Desktop (result.json) в профиле — и здесь появится сводка.",
                 "Открыть профиль", lambda e: page.go("/dashboard/profile"))]
             return
         self.controls = [header, self.tabs, self.body]
-        self.body.content = self.build_tab(0)
+        self.body.content = self.build_tab(initial)
 
     # ---------- переключение ----------
     def build_tab(self, index: int) -> ft.Control:
@@ -204,12 +210,27 @@ class RadarView(ft.Column):
     def deadline_row(self, d: dict, with_done: bool = True) -> ft.Container:
         color = LEVEL_COLORS[d["level"]]
         head = f"{d['date']}  ·  {KIND_LABELS.get(d['kind'], d['kind'])}  ·  {LEVEL_LABELS[d['level']]}"
+        details = ft.Column([
+            ft.Text(head, size=13, weight=ft.FontWeight.W_600, color=NAVY),
+            muted(short(d["place"], 70)),
+            ft.Text(short(d["text"], config.TEXT_WIDTH + 30), size=13),
+        ], spacing=4, expand=True)
         controls = [
             ft.Container(width=10, height=10, border_radius=5, bgcolor=color, margin=ft.margin.only(top=5)),
-            ft.Column([ft.Text(head, size=13, weight=ft.FontWeight.W_600, color=NAVY),
-                       muted(short(d["place"], 70)),
-                       ft.Text(short(d["text"], config.TEXT_WIDTH + 30), size=13)], spacing=2, expand=True),
+            details,
         ]
+        if d["level"] != "past":
+            when = d.get("remind_at")
+            label = "Напомнить " + display_time(when) if when else "Напомнить мне"
+            if d.get("mac_key"):
+                label += "  ·  На Mac"
+            if d.get("push_id"):
+                label += "  ·  На устройствах"
+            details.controls.append(ft.OutlinedButton(
+                label, icon="notifications_active" if when else "notifications_none",
+                tooltip="Изменить напоминание" if when else "Напомнить мне",
+                on_click=lambda _: edit_reminder(self.app_page, self.account, d, self.reminders_changed),
+            ))
         if with_done:
             controls.append(ft.IconButton("check_circle_outline", tooltip="Отметить выполненным", icon_color=GREEN,
                                           on_click=lambda e, i=d["id"]: self.mark_done(i)))
@@ -223,8 +244,10 @@ class RadarView(ft.Column):
             report_error(self.app_page, error)
             return
         self.deadline_error = "" if closed else "Дедлайн недоступен или уже закрыт."
-        self.refresh()
-        if closed:
+        if not closed:
+            self.refresh()
+        else:
+            self.reminders_changed()
             snack(self.app_page, f"Готово ✓ (отмечено дат из этого сообщения: {closed})")
 
     def toggle(self, name: str, value: bool):

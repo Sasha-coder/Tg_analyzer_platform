@@ -4,7 +4,8 @@ from context import Account
 from views.dashboard_pages.profile_panel import ProfilePanel
 from views.dashboard_pages.profile_view import ProfileView
 from views.dashboard_pages.radar_view import RadarView
-from views.dashboard_pages.stub_views import neural_view, parser_view, reminder_view
+from views.dashboard_pages.stub_views import neural_view, parser_view
+from views.dashboard_pages.reminder_view import ReminderView, ReminderBanner
 from views.dashboard_pages.viz_view import VizView
 from views import ui
 
@@ -12,7 +13,7 @@ MENU = [
     ("Радар", "radar", "/dashboard/radar", RadarView),
     ("Нейронка", "auto_awesome", "/dashboard/neural", neural_view),
     ("Парсер", "event_note", "/dashboard/parser", parser_view),
-    ("Напоминалка", "notifications_active", "/dashboard/reminder", reminder_view),
+    ("Напоминалка", "notifications_active", "/dashboard/reminder", ReminderView),
     ("Визуализация", "insights", "/dashboard/viz", VizView),
 ]
 OTHER_ROUTES = {"/dashboard/profile": ProfileView}
@@ -42,7 +43,8 @@ class DashboardView(ft.Stack):
         self.account = account
         self.expand = True
         self.menu_width = 220
-        self.active_route = page.route
+        self.active_route = "/dashboard/radar" if page.route == "/dashboard/radar/deadlines" else page.route
+        self.banner = ReminderBanner(page, account, self.refresh_reminders)
         self.compact = is_compact(page)
 
         pad = 14 if self.compact else 28
@@ -99,6 +101,16 @@ class DashboardView(ft.Stack):
             self.controls = [ft.Container(content=main_row, top=0, left=0, right=0, bottom=0),
                              self.dismiss_layer, self.profile_panel_container, self.profile_button]
 
+        self.controls.insert(1, self.banner)
+
+    def refresh_reminders(self, items):
+        view = self.content_area.content
+        if isinstance(view, ReminderView):
+            view.render(items)
+            view.update()
+        elif isinstance(view, RadarView) and view.tabs.selected_index in (0, 2):
+            view.refresh()
+
     def section_title(self) -> str:
         for label, _, route, _ in MENU:
             if route == self.active_route:
@@ -152,6 +164,8 @@ class DashboardView(ft.Stack):
     def route_to_view(self, route: str):
         for _, _, menu_route, factory in MENU:
             if route == menu_route:
+                if factory in (RadarView, ReminderView):
+                    return factory(self.app_page, self.account, self.banner.changed)
                 return factory(self.app_page, self.account)
         if route in OTHER_ROUTES:
             return OTHER_ROUTES[route](self.app_page, self.account)

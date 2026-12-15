@@ -1,4 +1,5 @@
 import os
+import re
 import secrets
 import sys
 from tempfile import TemporaryDirectory
@@ -24,10 +25,16 @@ def main(page: ft.Page):
     page.padding = 0
     apply_theme(page)
     notice = ""
+    pending = None
 
     def route_change(e):
-        nonlocal notice
+        nonlocal notice, pending
         route = page.route
+        target = re.fullmatch(r"/dashboard/reminder/([0-9]{1,18})/([0-9a-f]{32})", route)
+        if target:
+            pending = (int(target[1]), target[2])
+            page.go("/dashboard/reminder")
+            return
         try:
             context.prepare_database()
             try:
@@ -40,6 +47,9 @@ def main(page: ft.Page):
 
             if user is None and route != "/login":
                 page.go("/login")
+                return
+            if user is not None and pending and route != "/dashboard/reminder":
+                page.go("/dashboard/reminder")
                 return
             if user is not None and route in ("/", "/login", ""):
                 page.go("/dashboard/radar")
@@ -56,6 +66,20 @@ def main(page: ft.Page):
             view = ft.Container(error_state(error_text(error), route_change), padding=24)
         page.views[:] = [ft.View(route, [view], padding=0, bgcolor=palette(page)["PAPER"])]
         page.update()
+        if pending and isinstance(view, DashboardView):
+            from views.dashboard_pages.reminder_view import show_post
+            from views.ui import snack
+            target_id, revision = pending
+            pending = None
+            try:
+                item = next((r for r in account.radar().reminders()
+                             if r["id"] == target_id and r["push_id"] == revision), None)
+            except Exception:
+                item = None
+            if item:
+                show_post(page, account, item)
+            else:
+                snack(page, "Напоминание изменилось или недоступно в этом аккаунте.")
 
     layout = {"compact": is_compact(page)}
 
@@ -78,6 +102,24 @@ if __name__ == "__main__":
     # python app.py            — в браузере (http://localhost:8550)
     # python app.py --desktop  — в отдельном окне
     view = ft.AppView.FLET_APP if "--desktop" in sys.argv else ft.AppView.WEB_BROWSER
+    if "--web-push" in sys.argv and ("--desktop" in sys.argv or "--mac-notifications" in sys.argv):
+        sys.exit("Запустите --web-push отдельно от локального режима Mac и --desktop.")
+    if "--mac-notifications" in sys.argv:
+        import mac_notifications
+        # A hosted web server must never schedule its users' alerts on the host's Mac.
+        if sys.platform != "darwin" or not mac_notifications.installed():
+            sys.exit("На Mac выполните bash native/macos/build.sh, затем повторите запуск.")
+        os.environ["FLET_SERVER_IP"] = "127.0.0.1"
+        os.environ["FLET_SERVER_PORT"] = "8550"
+        mac_notifications.enable_local(8550)
     with TemporaryDirectory(prefix="tg-radar-uploads-") as upload_dir:
         context.UPLOAD_DIR = upload_dir
-        ft.app(target=main, view=view, port=8550, upload_dir=upload_dir)
+        if "--web-push" in sys.argv:
+            import uvicorn
+            import push_server
+            origin = os.getenv("RADAR_ORIGIN", "http://127.0.0.1:8550")
+            server = push_server.create_app(main, origin)
+            print("TG Radar ·", origin)
+            uvicorn.run(server, host="127.0.0.1", port=8550, access_log=False)
+        else:
+            ft.app(target=main, view=view, port=8550, upload_dir=upload_dir)

@@ -69,10 +69,21 @@ class Telegram_DB:
                 kind TEXT,
                 raw TEXT,
                 is_done INTEGER DEFAULT 0,
+                remind_at TEXT,
+                push_id TEXT,
+                mac_key TEXT,
+                mac_label TEXT NOT NULL DEFAULT '',
                 UNIQUE (message_ref, date)
             );
         ''')
         self.cursor.execute("CREATE INDEX messages_owner_date ON messages (owner_id, date);")
+        self._index_reminders()
+
+    def _index_reminders(self):
+        self.cursor.execute("""
+            CREATE INDEX IF NOT EXISTS active_reminders ON deadlines (remind_at)
+            WHERE remind_at IS NOT NULL AND is_done = 0;
+        """)
 
     def initialize(self):
         """
@@ -89,6 +100,17 @@ class Telegram_DB:
                 raise sqlite3.DatabaseError("Incomplete radar schema")
             columns = [row["name"] for row in self.conn.execute("PRAGMA table_info(messages);")]
             if "owner_id" in columns:
+                # В существующих веб-архивах сохраняем все ID, даты и отметки выполнения.
+                deadline_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(deadlines)")}
+                if "remind_at" not in deadline_columns:
+                    self.cursor.execute("ALTER TABLE deadlines ADD COLUMN remind_at TEXT;")
+                if "push_id" not in deadline_columns:
+                    self.cursor.execute("ALTER TABLE deadlines ADD COLUMN push_id TEXT;")
+                if "mac_key" not in deadline_columns:
+                    self.cursor.execute("ALTER TABLE deadlines ADD COLUMN mac_key TEXT;")
+                if "mac_label" not in deadline_columns:
+                    self.cursor.execute("ALTER TABLE deadlines ADD COLUMN mac_label TEXT NOT NULL DEFAULT '';")
+                self._index_reminders()
                 return
 
             self.cursor.execute("ALTER TABLE deadlines RENAME TO legacy_deadlines;")
@@ -254,12 +276,15 @@ class Telegram_DB:
         ''', (self.owner_id, message_ref))
         return self.cursor.fetchall()
 
-    def get_deadlines(self, date_from: str = None, created_on: str = None, min_score: int = None):
+    def get_deadlines(self, date_from: str = None, created_on: str = None, min_score: int = None,
+                      *, with_reminders: bool = False, reminders_only: bool = False):
         """
         Невыполненные дедлайны: (id, дата, вид, место, текст)
         date_from — только дедлайны не раньше этой даты ("ГГГГ-ММ-ДД ЧЧ:ММ")
         created_on — только из сообщений этого дня ("ГГГГ-ММ-ДД"), для сводки day
         min_score — только из сообщений, набравших столько баллов (отсекает даты из болтовни)
+        with_reminders — добавить ID сообщения и время напоминания, сохраняя формат ответа для CLI по умолчанию
+        reminders_only — только установленные напоминания, в порядке срабатывания
         """
         conditions, params = ["m.owner_id = ?", "d.is_done = 0"], [self.owner_id]
         if min_score is not None:
@@ -271,30 +296,62 @@ class Telegram_DB:
         if created_on:
             conditions.append("substr(m.date, 1, 10) = ?")
             params.append(created_on)
+        if reminders_only:
+            conditions.append("d.remind_at IS NOT NULL")
+        extra = ", d.message_ref, d.remind_at, d.mac_key, d.mac_label, d.push_id" if with_reminders or reminders_only else ""
+        order = "d.remind_at, d.id" if reminders_only else "d.date, d.id"
         self.cursor.execute(f'''
-            SELECT d.id, d.date, d.kind, {PLACE_SQL}, m.text
+            SELECT d.id, d.date, d.kind, {PLACE_SQL}, m.text{extra}
             FROM deadlines d
             JOIN messages m ON m.id = d.message_ref
             WHERE {" AND ".join(conditions)}
-            ORDER BY d.date;
+            ORDER BY {order};
         ''', params)
         return self.cursor.fetchall()
 
-    def mark_deadline_done(self, deadline_id: int) -> int:
+    def get_open_deadline(self, deadline_id: int) -> sqlite3.Row | None:
+        return self.conn.execute("""
+            SELECT d.date, d.mac_key FROM deadlines d JOIN messages m ON m.id = d.message_ref
+            WHERE m.owner_id = ? AND d.id = ? AND d.is_done = 0;
+        """, (self.owner_id, deadline_id)).fetchone()
+
+    def update_reminder(self, deadline_id: int, when: str | None, expected: str | None = None,
+                        *, mac_key: str | None = None, mac_label: str = "", push_id: str | None = None) -> bool:
+        """Для снятия сигнала проверяем его прежнее время. Устаревший баннер не снимет новую настройку."""
+        result = self.conn.execute("""
+            UPDATE deadlines SET remind_at = ?, mac_key = ?, mac_label = ?, push_id = ?
+            WHERE id = ? AND is_done = 0 AND (? IS NOT NULL OR remind_at = ?)
+              AND EXISTS (SELECT 1 FROM messages WHERE id = deadlines.message_ref AND owner_id = ?);
+        """, (when, mac_key, mac_label, push_id, deadline_id, when, expected, self.owner_id))
+        return result.rowcount == 1
+
+    def message_mac_keys(self, deadline_id: int) -> list[str]:
+        """Находим все системные сигналы для тех дат, которые закрывает одна галочка."""
+        rows = self.conn.execute("""
+            SELECT d.mac_key FROM deadlines d
+            JOIN messages m ON m.id = d.message_ref
+            JOIN deadlines selected ON selected.message_ref = m.id
+            WHERE m.owner_id = ? AND selected.id = ? AND d.is_done = 0 AND d.mac_key IS NOT NULL
+            ORDER BY d.id;
+        """, (self.owner_id, deadline_id))
+        return [r[0] for r in rows]
+
+    def mark_deadline_done(self, deadline_id: int, *, commit: bool = True) -> int:
         """
         Отметить дедлайн выполненным — вместе со всеми датами из того же сообщения
         Возвращает:
             сколько дат отмечено (0, если такого дедлайна нет)
         """
         self.cursor.execute('''
-            UPDATE deadlines SET is_done = 1
+            UPDATE deadlines SET is_done = 1, remind_at = NULL, push_id = NULL, mac_key = NULL, mac_label = ''
             WHERE is_done = 0 AND message_ref = (
                 SELECT d.message_ref FROM deadlines d
                 JOIN messages m ON m.id = d.message_ref
                 WHERE m.owner_id = ? AND d.id = ?
             );
         ''', (self.owner_id, deadline_id))
-        self.conn.commit()
+        if commit:
+            self.conn.commit()
         return self.cursor.rowcount
 
     def get_unanswered(self, day: str = None, limit: int = config.LIST_LIMIT):

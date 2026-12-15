@@ -1,3 +1,4 @@
 matplotlib>=3.7
 flet[web]==0.27.6
 fastapi==0.115.12
+pywebpush==2.5.0

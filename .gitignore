@@ -7,3 +7,12 @@ stats/
 venv/
 
 uploads/
+
+# Local macOS helper and Swift module cache
+.native/
+
+# Local keys and SQLite sidecars
+.radar-private/
+*.db-shm
+*.db-wal
+*.db-journal

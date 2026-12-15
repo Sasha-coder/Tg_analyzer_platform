@@ -2,11 +2,13 @@ import base64
 import contextlib
 import io
 from datetime import datetime, timedelta
+from uuid import uuid4
 
 from matplotlib.figure import Figure
 
 import config
-from main import TG_Radar
+import mac_notifications
+from main import RadarError, TG_Radar
 
 
 class RadarService:
@@ -65,7 +67,7 @@ class RadarService:
             min_score = config.IMPORTANT_SCORE
             overview = radar.db.get_day_overview(day, min_score)
             important = radar.db.get_important(min_score, day, day, limit=config.DAY_IMPORTANT_LIMIT)
-            deadlines = radar.db.get_deadlines(created_on=day)
+            deadlines = radar.db.get_deadlines(created_on=day, with_reminders=True)
             unanswered = radar.db.get_unanswered(day)
         return {
             "day": day,
@@ -115,8 +117,10 @@ class RadarService:
     # ---------- дедлайны ----------
     @staticmethod
     def deadline_dict(row) -> dict:
-        deadline_id, date, kind, place, text = row
+        deadline_id, date, kind, place, text, message_ref, remind_at, mac_key, mac_label, push_id = row
         return {"id": deadline_id, "date": date, "kind": kind, "place": place, "text": text or "",
+                "message_ref": message_ref, "remind_at": remind_at,
+                "mac_key": mac_key, "mac_label": mac_label, "push_id": push_id,
                 "level": RadarService.deadline_level(date)}
 
     @staticmethod
@@ -137,12 +141,94 @@ class RadarService:
         min_score = None if from_all_messages else config.IMPORTANT_SCORE
         date_from = None if include_past else datetime.now().replace(hour=0, minute=0).strftime(config.DEADLINE_FORMAT)
         with self.radar() as radar:
-            rows = radar.db.get_deadlines(date_from=date_from, min_score=min_score)
+            rows = radar.db.get_deadlines(date_from=date_from, min_score=min_score, with_reminders=True)
         return [self.deadline_dict(r) for r in rows]
 
     def done(self, deadline_id: int) -> int:
+        with self.radar() as radar, radar.db.transaction():
+            keys = radar.db.message_mac_keys(deadline_id)
+            closed = radar.db.mark_deadline_done(deadline_id, commit=False)
+            if closed and keys:
+                mac_notifications.cancel(keys)
+            return closed
+
+    # ---------- персональные напоминания ----------
+    def reminders(self) -> list[dict]:
+        """Напоминания остаются в списке до подтверждения, даже если приложение было закрыто."""
         with self.radar() as radar:
-            return radar.db.mark_deadline_done(deadline_id)
+            rows = radar.db.get_deadlines(reminders_only=True)
+        now = datetime.now().strftime(config.DATETIME_FORMAT)
+        items = [self.deadline_dict(row) for row in rows]
+        for item in items:
+            item["due"] = item["remind_at"] <= now
+        return items
+
+    def set_reminder(self, deadline_id: int, choice: str, custom: str = "",
+                     *, mac: bool = False, push: bool = False, label: str = "") -> str:
+        """Один сигнал на выбранный срок. Как и дедлайны, привязан к местному времени."""
+        # На экран блокировки не передаём переписку. Подпись задаёт только сам пользователь.
+        if push:
+            import push_server
+            if mac or not push_server.active or push_server.active.db_path != self.db_path:
+                raise RadarError("Для системных уведомлений откройте TG Radar в режиме Web Push.")
+            import push_delivery
+            if not push_delivery.count_devices(self.db_path, self.owner_id):
+                raise RadarError("Сначала подключите устройство в разделе «Напоминалка».")
+        if mac and (not isinstance(label, str) or len(label) > 80):
+            raise RadarError("Введите название длиной до 80 символов.")
+        mac_label = " ".join(label.split()) if mac else ""
+        with self.radar() as radar, radar.db.transaction():
+            row = radar.db.get_open_deadline(deadline_id)
+            if not row:
+                raise RadarError("Дедлайн недоступен или уже закрыт.")
+            deadline = datetime.strptime(row["date"], config.DEADLINE_FORMAT)
+            now = datetime.now().replace(microsecond=0)
+            if deadline <= now:
+                raise RadarError("Срок уже прошёл. Выберите другой дедлайн.")
+            if choice == "quick":
+                when = now + timedelta(seconds=15)
+            elif choice == "minute":
+                when = now + timedelta(minutes=1)
+            elif choice == "hour":
+                when = deadline - timedelta(hours=1)
+            elif choice == "day":
+                when = deadline - timedelta(days=1)
+            elif choice == "custom":
+                fmt = "%d.%m.%Y %H:%M"
+                try:
+                    when = datetime.strptime(custom, fmt)
+                    if when.strftime(fmt) != custom:
+                        raise ValueError
+                except (TypeError, ValueError):
+                    raise RadarError("Введите дату и время в формате ДД.ММ.ГГГГ ЧЧ:ММ.") from None
+            else:
+                raise RadarError("Выберите время напоминания.")
+            if when <= now:
+                raise RadarError("Это время уже прошло. Выберите более позднее время.")
+            if when >= deadline:
+                raise RadarError("Напоминание должно быть раньше дедлайна.")
+            saved = when.strftime(config.DATETIME_FORMAT)
+            old_key = row["mac_key"]
+            key = (old_key or uuid4().hex) if mac else None
+            if not radar.db.update_reminder(deadline_id, saved, mac_key=key, mac_label=mac_label,
+                                            push_id=uuid4().hex if push else None):
+                raise RadarError("Дедлайн недоступен или уже закрыт.")
+            # При переносе macOS заменит сигнал с прежним ID. При отказе откатываем запись в архиве.
+            if key:
+                mac_notifications.schedule(key, when, deadline, mac_label)
+            elif old_key:
+                mac_notifications.cancel([old_key])
+            return saved
+
+    def cancel_reminder(self, deadline_id: int, expected: str) -> bool:
+        """Отмена и подтверждение снимают только сигнал, само задание остаётся открытым."""
+        with self.radar() as radar, radar.db.transaction():
+            row = radar.db.get_open_deadline(deadline_id)
+            if not row or not radar.db.update_reminder(deadline_id, None, expected):
+                return False
+            if row["mac_key"]:
+                mac_notifications.cancel([row["mac_key"]])
+            return True
 
     # ---------- визуализация ----------
     def stats(self, dark: bool = False) -> dict | None:
