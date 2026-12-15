@@ -66,8 +66,13 @@ class ProfileView(ft.Column):
             self.appearance_card(),
             card(ft.Column([
                 ft.Text("Данные для анализа", size=16, weight=ft.FontWeight.W_600, color=NAVY),
-                muted("Загрузите result.json из Telegram Desktop: меню чата → «Экспорт истории чата» → "
-                      "формат «Машиночитаемый JSON». Повторная загрузка дублей не создаёт.", 13),
+                muted("Загрузите result.json из Telegram Desktop в формате «Машиночитаемый JSON». Подойдут оба "
+                      "варианта экспорта:", 13),
+                muted("• один чат: меню чата ⋮ → «Экспорт истории чата»;", 13),
+                muted("• все чаты сразу: значок профиля (☰) → Настройки → Продвинутые → «Экспорт данных из "
+                      "Telegram», отметьте личные чаты и группы. Избранное и боты при анализе пропускаются.", 13),
+                muted("Повторная загрузка дублей не создаёт, поэтому можно сначала загрузить весь аккаунт, "
+                      "а потом обновлять отдельные чаты.", 13),
                 ft.Row([self.pick_button, self.spinner, self.open_radar], spacing=12),
                 self.status, self.import_error, self.log,
             ], spacing=10)),
@@ -149,7 +154,7 @@ class ProfileView(ft.Column):
     def pick(self, e):
         try:
             self.account.user()
-            self.picker.pick_files(dialog_title="Экспорт Telegram (result.json)", allow_multiple=False,
+            self.picker.pick_files(dialog_title="Экспорт Telegram: чат или весь аккаунт (result.json)", allow_multiple=False,
                                    file_type=ft.FilePickerFileType.CUSTOM, allowed_extensions=["json"])
         except Exception as error:
             report_error(self.app_page, error, self.show_import_error)

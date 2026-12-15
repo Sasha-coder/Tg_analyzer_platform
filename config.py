@@ -143,6 +143,7 @@ EVENT_DISCOUNT = 1
 GENERAL_TOPIC = "Общая тема"
 UNKNOWN_SENDER = "Без имени"
 UNKNOWN_CHAT = "Без названия"
+DELETED_ACCOUNT = "Удалённый аккаунт"
 
 """
 Вывод в терминал.

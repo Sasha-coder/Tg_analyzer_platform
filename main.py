@@ -14,7 +14,7 @@ import matplotlib.pyplot as plt
 import config
 from database import CLI_OWNER, Telegram_DB
 from filters import Message_Filters
-from tg_import import Telegram_Export_Parser
+from tg_import import NotTelegramExport, Telegram_Export_Parser
 
 
 class RadarError(Exception):
@@ -115,9 +115,6 @@ class TG_Radar:
         Импорт result.json: сообщения -> база -> админы -> оценка новых сообщений
         """
         lines = []
-        if not config.MY_USER_ID:
-            lines.append("! MY_USER_ID в config.py не задан: определение ответов ограничено.")
-
         parser = Telegram_Export_Parser(config.MY_USER_ID)
         try:
             chats = parser.parse(path)
@@ -129,10 +126,21 @@ class TG_Radar:
             raise RadarError("Файл должен быть в кодировке UTF-8.") from e
         except json.JSONDecodeError as e:
             raise RadarError("Файл повреждён или имеет другой формат. В Telegram выберите «Машиночитаемый JSON».") from e
+        except NotTelegramExport as e:
+            raise RadarError("Это не экспорт Telegram. Подойдёт result.json из экспорта одного чата или из "
+                             "полного экспорта (Настройки → Продвинутые → «Экспорт данных из Telegram»).") from e
         except (KeyError, TypeError, AttributeError, ValueError, RecursionError) as e:
             raise RadarError("Структура файла не соответствует экспорту Telegram Desktop.") from e
         if not chats:
+            if parser.kind == "full":
+                raise RadarError("В полном экспорте нет чатов с сообщениями. При экспорте отметьте "
+                                 "«Личные чаты» и/или «Группы» и формат «Машиночитаемый JSON».")
             raise RadarError("В экспорте нет подходящих чатов. Проверьте файл и WATCH_CHATS в config.py.")
+        if parser.kind == "full":
+            lines.append(f"Полный экспорт аккаунта: чатов для анализа {len(chats)}, "
+                         f"пропущено {len(parser.skipped)} (Избранное, боты, чаты без сообщений).")
+        if parser.my_id is None:
+            lines.append("! MY_USER_ID в config.py не задан: определение ответов ограничено.")
 
         try:
             with self.db.transaction():

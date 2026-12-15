@@ -4,15 +4,24 @@ import os
 import config
 
 
+class NotTelegramExport(ValueError):
+    """Файл — корректный JSON, но не экспорт Telegram Desktop (ни одного чата, ни полного)."""
+
+
 class Telegram_Export_Parser:
     ADMIN_ACTIONS = {"topic_created", "topic_edit", "pin_message"}
+    # В полном экспорте эти чаты не анализируем: «Избранное» — заметки себе, боты — коды и уведомления
+    SKIPPED_TYPES = {"saved_messages", "bot_chat"}
 
     def __init__(self, my_user_id):
         """
         Разбор экспорта Telegram Desktop в формате JSON (result.json).
-        Поддерживается экспорт одного чата и полный экспорт аккаунта
+        Поддерживается экспорт одного чата (⋮ → «Экспорт истории чата») и полный экспорт аккаунта
+        (Настройки → Продвинутые → «Экспорт данных из Telegram»)
         """
         self.my_id = f"user{my_user_id}" if my_user_id else None
+        self.kind = None      # "chat" или "full" — заполняется в parse()
+        self.skipped = []     # названия чатов полного экспорта, которые не попали в импорт
 
     def load(self, path: str) -> dict:
         """
@@ -23,23 +32,51 @@ class Telegram_Export_Parser:
         with open(path, encoding="utf-8") as file:
             return json.load(file)
 
+    def export_kind(self, data) -> str:
+        """
+        Тип файла: "chat" — экспорт одного чата (в корне есть messages),
+        "full" — полный экспорт аккаунта (в корне есть chats / left_chats)
+        """
+        if isinstance(data, dict):
+            if isinstance(data.get("messages"), list):
+                return "chat"
+            if isinstance(data.get("chats"), dict) or isinstance(data.get("left_chats"), dict):
+                return "full"
+        raise NotTelegramExport("not a Telegram Desktop export")
+
+    def detect_owner(self, data: dict):
+        """
+        В полном экспорте есть раздел personal_information с id владельца аккаунта.
+        Он точнее MY_USER_ID из config.py: веб-версией пользуются разные люди
+        """
+        user_id = (data.get("personal_information") or {}).get("user_id")
+        if user_id:
+            self.my_id = f"user{user_id}"
+
     def get_chats(self, data: dict) -> list[dict]:
         """
         Список чатов для импорта.
-        Экспорт одного чата — это сам чат. В полном экспорте берутся личные чаты (если WATCH_ALL_PERSONAL)
-        и группы из WATCH_CHATS (пустой список = все группы)
+        Экспорт одного чата — это сам чат. В полном экспорте берутся текущие и покинутые чаты (left_chats):
+        личные (если WATCH_ALL_PERSONAL) и группы/каналы из WATCH_CHATS (пустой список = все).
+        «Избранное», боты и чаты без сообщений пропускаются, их названия попадают в self.skipped
         """
-        if "messages" in data:
+        if self.export_kind(data) == "chat":
             return [data]
 
-        chats = []
-        for chat in data.get("chats", {}).get("list", []):
-            name = self.chat_name(chat).lower()
-            if chat.get("type") == "personal_chat":
-                if config.WATCH_ALL_PERSONAL:
-                    chats.append(chat)
-            elif chat.get("type") != "saved_messages":
-                if not config.WATCH_CHATS or any(watch.lower() in name for watch in config.WATCH_CHATS):
+        chats, seen = [], set()
+        for section in ("chats", "left_chats"):
+            for chat in (data.get(section) or {}).get("list", []):
+                if chat.get("id") in seen:
+                    continue
+                seen.add(chat.get("id"))
+                name = self.chat_name(chat).lower()
+                has_messages = any(msg.get("type") == "message" for msg in chat.get("messages", []))
+                if chat.get("type") in self.SKIPPED_TYPES or not has_messages:
+                    self.skipped.append(self.chat_name(chat))
+                elif chat.get("type") == "personal_chat":
+                    if config.WATCH_ALL_PERSONAL:
+                        chats.append(chat)
+                elif not config.WATCH_CHATS or any(watch.lower() in name for watch in config.WATCH_CHATS):
                     chats.append(chat)
         return chats
 
@@ -47,7 +84,13 @@ class Telegram_Export_Parser:
         """
         Название чата
         """
-        return chat.get("name") or config.UNKNOWN_CHAT
+        if chat.get("name"):
+            return chat["name"]
+        if chat.get("type") == "saved_messages":
+            return "Избранное"
+        if chat.get("type") == "personal_chat":
+            return config.DELETED_ACCOUNT
+        return config.UNKNOWN_CHAT
 
     def flatten_text(self, text) -> str:
         """
@@ -163,6 +206,10 @@ class Telegram_Export_Parser:
             список (chat_id, название, сообщения, админы) по каждому чату
         """
         data = self.load(path)
+        self.kind = self.export_kind(data)
+        self.skipped = []
+        if self.kind == "full":
+            self.detect_owner(data)
         result = []
         for chat in self.get_chats(data):
             records, admins = self.parse_chat(chat)

@@ -14,7 +14,7 @@ os.chdir(here)  # база и uploads ищутся относительно па
 import flet as ft
 
 import context
-from views.dashboard_view import DashboardView
+from views.dashboard_view import DashboardView, is_compact
 from views.login_view import LoginView
 from views.ui import apply_theme, error_state, error_text, palette
 
@@ -57,8 +57,18 @@ def main(page: ft.Page):
         page.views[:] = [ft.View(route, [view], padding=0, bgcolor=palette(page)["PAPER"])]
         page.update()
 
+    layout = {"compact": is_compact(page)}
+
+    def on_resized(e):
+        # перестраиваем экран, только когда ширина пересекла границу телефон/компьютер
+        compact = is_compact(page)
+        if compact != layout["compact"]:
+            layout["compact"] = compact
+            route_change(None)
+
     page.on_route_change = route_change
     page.on_connect = route_change
+    page.on_resized = on_resized
     page.go(page.route)
 
 

@@ -19,9 +19,20 @@ OTHER_ROUTES = {"/dashboard/profile": ProfileView}
 SIDEBAR_TEXT = "#C9D3E3"
 
 
+COMPACT_WIDTH = 700  # уже этого (телефон ~375 px) меню прячется за кнопку ☰
+TOP_BAR_HEIGHT = 56
+
+
+def is_compact(page: ft.Page) -> bool:
+    return bool(page.width) and page.width < COMPACT_WIDTH
+
+
 class DashboardView(ft.Stack):
     """
-    Рабочая область: слева меню, справа содержимое раздела, внизу слева круглая кнопка профиля
+    Рабочая область.
+    Широкий экран: слева меню, справа содержимое раздела, внизу слева круглая кнопка профиля.
+    Узкий экран (телефон): сверху строка с кнопкой ☰, названием раздела и профилем,
+    меню выезжает слева поверх содержимого и закрывается выбором раздела или тапом мимо
     """
 
     def __init__(self, page: ft.Page, user: dict, account: Account):
@@ -32,31 +43,82 @@ class DashboardView(ft.Stack):
         self.expand = True
         self.menu_width = 220
         self.active_route = page.route
+        self.compact = is_compact(page)
 
+        pad = 14 if self.compact else 28
         self.content_area = ft.Container(content=self.route_to_view(self.active_route), expand=True,
-                                         padding=ft.padding.only(left=28, right=28, top=22, bottom=16))
-        menu = ft.Container(
-            width=self.menu_width, bgcolor=ui.SIDEBAR, padding=ft.padding.only(top=18, left=10, right=10, bottom=76),
+                                         padding=ft.padding.only(left=pad, right=pad, top=16 if self.compact else 22,
+                                                                 bottom=16))
+        self.menu = ft.Container(
+            width=self.menu_width, bgcolor=ui.SIDEBAR,
+            padding=ft.padding.only(top=18, left=10, right=10, bottom=16 if self.compact else 76),
             content=ft.Column([
-                ft.Text("TG Radar", size=20, weight=ft.FontWeight.W_700, color="white"),
+                ft.Row([ft.Text("TG Radar", size=20, weight=ft.FontWeight.W_700, color="white", expand=True),
+                        *([ft.IconButton("close", icon_color=SIDEBAR_TEXT, tooltip="Закрыть меню",
+                                         on_click=lambda e: self.close_overlays())] if self.compact else [])]),
                 ft.Container(height=10),
                 *[self.menu_button(label, icon, route) for label, icon, route, _ in MENU],
             ], spacing=4),
         )
-        main_row = ft.Row([menu, ft.Container(content=self.content_area, expand=True, bgcolor=ui.palette(page)["PAPER"])],
-                          expand=True, spacing=0)
+        paper = ft.Container(content=self.content_area, expand=True, bgcolor=ui.palette(page)["PAPER"])
 
         self.profile_panel = ProfilePanel(page, user, account, on_close=self.close_panel)
-        self.profile_panel_container = ft.Container(content=self.profile_panel, left=12, bottom=72, visible=False)
-        self.profile_button = ft.Container(
-            content=ft.CircleAvatar(content=ft.Text(self.initials(), size=14, weight=ft.FontWeight.BOLD,
-                                                    color=ui.ON_TEAL), bgcolor=ui.TEAL, radius=22),
-            left=12, bottom=12, on_click=self.toggle_panel, tooltip="Профиль", border_radius=24,
-        )
+        avatar = ft.CircleAvatar(content=ft.Text(self.initials(), size=14, weight=ft.FontWeight.BOLD,
+                                                 color=ui.ON_TEAL), bgcolor=ui.TEAL,
+                                 radius=18 if self.compact else 22)
+        # слой под панелями: тап мимо закрывает меню и профиль; на телефоне ещё и затемняет экран
         self.dismiss_layer = ft.Container(top=0, left=0, right=0, bottom=0, visible=False,
-                                          on_click=lambda e: self.close_panel())
-        self.controls = [ft.Container(content=main_row, top=0, left=0, right=0, bottom=0),
-                         self.dismiss_layer, self.profile_panel_container, self.profile_button]
+                                          bgcolor="#66000000" if self.compact else None,
+                                          on_click=lambda e: self.close_overlays())
+
+        if self.compact:
+            self.menu.left, self.menu.top, self.menu.bottom, self.menu.visible = 0, 0, 0, False
+            self.profile_panel_container = ft.Container(content=self.profile_panel, right=8,
+                                                        top=TOP_BAR_HEIGHT + 4, visible=False)
+            self.profile_button = ft.Container(content=avatar, on_click=self.toggle_panel, tooltip="Профиль",
+                                               border_radius=20)
+            top_bar = ft.Container(
+                height=TOP_BAR_HEIGHT, bgcolor=ui.SIDEBAR, padding=ft.padding.symmetric(horizontal=6),
+                content=ft.Row([
+                    ft.IconButton("menu", icon_color="white", tooltip="Меню", on_click=self.open_menu),
+                    ft.Text(self.section_title(), size=17, weight=ft.FontWeight.W_600, color="white",
+                            expand=True, no_wrap=True, overflow=ft.TextOverflow.ELLIPSIS),
+                    self.profile_button,
+                    ft.Container(width=6),
+                ], vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            )
+            main_area = ft.Column([top_bar, paper], spacing=0, expand=True)
+            self.controls = [ft.Container(content=main_area, top=0, left=0, right=0, bottom=0),
+                             self.dismiss_layer, self.menu, self.profile_panel_container]
+        else:
+            self.profile_panel_container = ft.Container(content=self.profile_panel, left=12, bottom=72,
+                                                        visible=False)
+            self.profile_button = ft.Container(content=avatar, left=12, bottom=12, on_click=self.toggle_panel,
+                                               tooltip="Профиль", border_radius=24)
+            main_row = ft.Row([self.menu, paper], expand=True, spacing=0)
+            self.controls = [ft.Container(content=main_row, top=0, left=0, right=0, bottom=0),
+                             self.dismiss_layer, self.profile_panel_container, self.profile_button]
+
+    def section_title(self) -> str:
+        for label, _, route, _ in MENU:
+            if route == self.active_route:
+                return label
+        return "Профиль" if self.active_route == "/dashboard/profile" else "TG Radar"
+
+    def open_menu(self, e):
+        self.profile_panel_container.visible = False
+        self.menu.visible = self.dismiss_layer.visible = True
+        self.update()
+
+    def close_overlays(self):
+        self.menu.visible = not self.compact
+        self.close_panel()
+
+    def navigate(self, route: str):
+        if self.compact:
+            self.menu.visible = self.dismiss_layer.visible = False
+            self.update()
+        self.app_page.go(route)
 
     def initials(self) -> str:
         words = (self.user["display_name"] or self.user["login"]).split()
@@ -71,13 +133,15 @@ class DashboardView(ft.Stack):
             padding=ft.padding.symmetric(horizontal=12, vertical=10), border_radius=6, ink=True,
             bgcolor=ui.palette(self.app_page)["SIDEBAR_ACTIVE"] if active else None,
             border=ft.border.only(left=ft.BorderSide(3, ui.TEAL if active else "transparent")),
-            on_click=lambda e: self.app_page.go(route),
+            on_click=lambda e: self.navigate(route),
         )
 
     def toggle_panel(self, e):
         if self.profile_panel_container.visible:
             self.close_panel()
         else:
+            if self.compact:
+                self.menu.visible = False
             self.dismiss_layer.visible = self.profile_panel_container.visible = True
             self.update()
 
