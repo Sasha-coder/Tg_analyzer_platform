@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#14213d">
+  <meta name="referrer" content="no-referrer">
+  <meta name="apple-mobile-web-app-title" content="TG Radar">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>Напоминания на телефоне · TG Radar</title>
+  <link rel="icon" type="image/png" href="/phone/icon-192.png">
+  <link rel="apple-touch-icon" href="/phone/icon-180.png">
+  <link rel="manifest" href="/phone/manifest.webmanifest">
+  <link rel="stylesheet" href="/phone/style.css">
+  <script defer src="/phone/app.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <img src="/phone/icon-192.png" width="46" height="46" alt="">
+      <strong>TG Radar</strong>
+      <span>Напоминалка</span>
+    </header>
+    <section>
+      <h1 id="title">Дедлайны на телефоне</h1>
+      <p id="intro">Поставьте напоминание на ноутбуке, а уведомление придёт сюда. Вкладку можно закрыть.</p>
+      <div id="install" hidden>
+        <h2>Сначала добавьте TG Radar на экран «Домой»</h2>
+        <ol>
+          <li>Откройте эту страницу в Safari на iOS или iPadOS 16.4 и новее.</li>
+          <li>Нажмите «Поделиться» → «На экран Домой». Если есть пункт «Открывать как веб‑приложение», включите его.</li>
+          <li>Запустите TG Radar с новой иконки. Введите код с ноутбука и разрешите уведомления.</li>
+        </ol>
+      </div>
+      <form hidden autocomplete="off">
+        <p id="guide">На ноутбуке откройте «Напоминалку» → «Подключить телефон». Код действует 5 минут.</p>
+        <label for="code">Код с ноутбука</label>
+        <input id="code" type="text" placeholder="XXXX XXXX XXXX XXXX" spellcheck="false"
+               autocapitalize="characters" autocorrect="off" autocomplete="off" required
+               aria-describedby="guide" maxlength="24" dir="ltr">
+        <button id="enable" type="submit">Включить уведомления</button>
+        <p class="note">Разрешите уведомления. Для проверки придёт один пробный баннер.</p>
+      </form>
+      <p id="status" role="status" aria-live="polite">Проверяем поддержку уведомлений…</p>
+      <noscript>Для подключения включите JavaScript в браузере.</noscript>
+      <button id="retry" hidden>Повторить</button>
+      <button id="reconnect" class="secondary" hidden>Ввести новый код</button>
+      <button id="disconnect" class="secondary" hidden>Отключить на этом телефоне</button>
+    </section>
+    <aside>
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+        <rect x="4" y="10" width="16" height="12" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 14v4"/>
+      </svg>
+      <p>Текст чатов остаётся на ноутбуке. Чтобы получать напоминания, оставьте его включённым и не останавливайте TG Radar.</p>
+    </aside>
+    <footer><a href="/after">Попробовать без ноутбука на учебном примере</a></footer>
+  </main>
+</body>
+</html>

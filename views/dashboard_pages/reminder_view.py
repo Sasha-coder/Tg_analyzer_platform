@@ -1,15 +1,19 @@
 """Личные напоминания. Время и текст берём из текущего архива TG Radar."""
 import asyncio
+import base64
+from io import BytesIO
 import logging
 import sqlite3
 from datetime import datetime, timedelta
 from threading import Lock
 
 import flet as ft
+import requests
 
 import mac_notifications as mac
 import push_server
 from context import Account, SessionExpired
+from phone_pairing import PHONE_URL, PhonePairing
 from views import ui
 
 
@@ -66,7 +70,8 @@ def connect_device(page, account):
         return
     url = link.origin + "/notify/"
     local = url.startswith("http://")
-    instructions = ("Этот адрес работает только на этом компьютере. Для телефона нужен сервер с HTTPS."
+    instructions = ("Для этого компьютера нажмите кнопку ниже. Для телефона закройте окно "
+                    "и нажмите «Подключить телефон»."
                     if local else "На телефоне откройте ссылку ниже. На iPhone добавьте сайт на экран «Домой» "
                     "и запустите с иконки. Введите код и разрешите уведомления.")
     dialog = ft.AlertDialog(
@@ -82,6 +87,100 @@ def connect_device(page, account):
         actions=[ft.TextButton("Закрыть", on_click=lambda _: page.close(dialog))], scrollable=True,
     )
     page.open(dialog)
+
+
+def phone_instructions(code):
+    controls = []
+    try:
+        import qrcode
+    except ImportError:
+        controls.append(ui.muted("Откройте ссылку на телефоне."))
+    else:
+        image = BytesIO()
+        qrcode.make(PHONE_URL + "#" + code).save(image, format="PNG")
+        controls.extend([
+            ft.Image(src_base64=base64.b64encode(image.getvalue()).decode(), width=180, height=180,
+                     semantics_label="QR-код для подключения телефона"),
+            ui.muted("Сканируйте камерой телефона или откройте ссылку", 13),
+        ])
+    controls.extend([
+        ft.Text(spans=[ft.TextSpan(PHONE_URL, url=PHONE_URL, url_target=ft.UrlTarget.BLANK)],
+                size=13, selectable=True, color=ui.TEAL),
+        ft.Text("На iPhone добавьте сайт из Safari на экран «Домой» и откройте с иконки. "
+                "На Android откройте в Chrome. Если нужно, введите код и разрешите уведомления.", size=14),
+        ft.Text("-".join(code[i:i+4] for i in range(0, 16, 4)), size=21, selectable=True,
+                weight=ft.FontWeight.W_700),
+        ui.muted("Код на 5 минут. Не делитесь им и оставьте окно открытым до подключения.", 13),
+    ])
+    return controls
+
+
+def connect_phone(page, account):
+    try:
+        pairing = PhonePairing(push_server.active, account)
+    except Exception as error:
+        ui.report_error(page, error)
+        return
+    status = ft.Text("Готовлю код подключения…", size=14)
+    steps = ft.Column(tight=True, spacing=8, horizontal_alignment=ft.CrossAxisAlignment.CENTER)
+
+    def close(e):
+        pairing.close()
+        page.close(dialog)
+
+    dialog = ft.AlertDialog(
+        title=ui.title("Подключить телефон", 19), modal=True, scrollable=True,
+        content=ft.Container(ft.Column([steps, status], tight=True), width=390),
+        actions=[ft.TextButton("Закрыть", on_click=close)],
+        on_dismiss=lambda _: pairing.close(),
+    )
+
+    def visible():
+        return dialog.open and dialog in page.overlay
+
+    async def watch():
+        try:
+            await asyncio.to_thread(pairing.start)
+            if not visible():
+                return
+            steps.controls = phone_instructions(pairing.code)
+            status.value = "Жду телефон. После подключения отправлю пробное уведомление."
+            dialog.update()
+            failures = 0
+            while visible():
+                await asyncio.sleep(3)
+                if not visible():
+                    return
+                try:
+                    accepted = await asyncio.to_thread(pairing.poll)
+                except requests.RequestException:
+                    failures += 1
+                    if failures >= 3:
+                        raise
+                    continue
+                failures = 0
+                if accepted is not None:
+                    status.value = ("Телефон подключён. " +
+                                    ("Пробное уведомление отправлено." if accepted else
+                                     "Отправку пробного уведомления подтвердить не удалось.") +
+                                    " Для напоминаний оставьте сервер TG Radar включённым. "
+                                    "Выход из аккаунта на этом устройстве отключит телефон.")
+                    break
+        except TimeoutError:
+            status.value = "Код больше не действует. Закройте окно и запросите новый."
+        except SessionExpired:
+            status.value = "Сессия истекла. Войдите в TG Radar заново."
+        except Exception:
+            # Не выводим адрес подписки, ключи или тело ответа в журнал Flet.
+            status.value = "Не удалось подключить телефон. Проверьте интернет и запросите новый код."
+        finally:
+            pairing.close()
+        if visible():
+            steps.controls = []
+            dialog.update()
+
+    page.open(dialog)
+    page.run_task(watch)
 
 
 def edit_reminder(page, account, item, changed):
@@ -241,6 +340,8 @@ class ReminderView(ft.Column):
                 wrap=True, run_spacing=2, alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
             *([ft.Row([ft.OutlinedButton("Подключить устройство", icon="add_alert",
                                          on_click=lambda _: connect_device(page, account)),
+                       ft.OutlinedButton("Подключить телефон", icon="smartphone",
+                                         on_click=lambda _: connect_phone(page, account)),
                        self.devices], wrap=True, run_spacing=2)] if link else []),
             ui.hint("Уведомления с отметкой «На Mac» сработают даже при закрытой вкладке. "
                     "Стиль баннера и звук настраиваются в macOS → Уведомления → TG Radar."

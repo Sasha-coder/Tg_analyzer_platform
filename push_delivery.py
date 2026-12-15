@@ -145,6 +145,21 @@ def _claim(db):
         return row, min(int((stop - now).total_seconds()), row["expires_at"] - epoch)
 
 
+def confirm_phone(subscription, private_key_path, subject):
+    """Проверяем только что привязанный телефон. Ответ службы ещё не означает показ баннера."""
+    _check_endpoint(subscription["endpoint"])
+    with _PushSession() as http:
+        try:
+            response = webpush(
+                subscription_info=subscription, data=json.dumps({"kind": "test"}),
+                vapid_private_key=str(private_key_path), vapid_claims={"sub": subject},
+                ttl=90, timeout=5, requests_session=http,
+            )
+        except (WebPushException, requests.RequestException):
+            return False
+    return 200 <= response.status_code < 300
+
+
 def dispatch_due(db_path, private_key_path, subject):
     """Вызов из серверного таймера. Сеть не блокирует запись в SQLite."""
     with _connect(db_path) as db, _PushSession() as http:

@@ -51,7 +51,10 @@ class DeviceLink:
         self.db_path = db_path
         self.key_path = key_path
         self.public_key = load_key(key_path)
+        self.subject = os.getenv("RADAR_CONTACT") or (
+            "https://" + url.hostname if url.scheme == "https" else "https://github.com")
         self.codes = {}
+        self.phone_ids = {}
         self.attempts = deque()
         self.lock = Lock()
         push_delivery.initialize(db_path)
@@ -94,8 +97,7 @@ def create_app(main, origin, key_path=ROOT / ".radar-private" / "vapid.pem", *, 
     global active
     context.prepare_database()
     link = DeviceLink(origin, context.users.db_path, key_path)
-    subject = os.getenv("RADAR_CONTACT") or ("https://" + urlsplit(link.origin).hostname
-                                              if link.origin.startswith("https://") else "https://github.com")
+    subject = link.subject
     # Validate VAPID configuration before accepting any reminders.
     Vapid.from_file(str(key_path)).sign({"aud": "https://web.push.apple.com", "sub": subject})
     active = link
