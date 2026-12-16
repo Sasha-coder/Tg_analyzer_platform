@@ -48,7 +48,10 @@ class TG_Radar:
         if len(parts) not in (2, 3):
             raise ValueError(f"неверный формат даты: {value}")
         year = int(parts[2]) if len(parts) == 3 else int(last_day[:4])
-        return datetime(year, int(parts[1]), int(parts[0])).strftime(config.DAY_FORMAT)
+        try:
+            return datetime(year, int(parts[1]), int(parts[0])).strftime(config.DAY_FORMAT)
+        except OverflowError:
+            raise ValueError("Дата вне допустимого диапазона") from None
 
     def require_data(self):
         """
@@ -131,11 +134,11 @@ class TG_Radar:
                              "полного экспорта (Настройки → Продвинутые → «Экспорт данных из Telegram»).") from e
         except (KeyError, TypeError, AttributeError, ValueError, RecursionError) as e:
             raise RadarError("Структура файла не соответствует экспорту Telegram Desktop.") from e
-        if not chats:
+        if not any(records for _, _, records, _ in chats):
             if parser.kind == "full":
                 raise RadarError("В полном экспорте нет чатов с сообщениями. При экспорте отметьте "
                                  "«Личные чаты» и/или «Группы» и формат «Машиночитаемый JSON».")
-            raise RadarError("В экспорте нет подходящих чатов. Проверьте файл и WATCH_CHATS в config.py.")
+            raise RadarError("В экспорте нет сообщений. Выберите чат с перепиской и повторите экспорт.")
         if parser.kind == "full":
             lines.append(f"Полный экспорт аккаунта: чатов для анализа {len(chats)}, "
                          f"пропущено {len(parser.skipped)} (Избранное, боты, чаты без сообщений).")

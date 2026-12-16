@@ -97,6 +97,22 @@ class FullExportTests(unittest.TestCase):
         log = radar.import_file(self.write("chat.json", study))
         self.assertIn("новых: 0", log)
 
+    def test_reject_incomplete_single_chat(self):
+        radar = self.radar()
+        chat = FULL_EXPORT["chats"]["list"][5]
+        msg = chat["messages"][0]
+        for invalid in [dict(chat, messages=[]), dict(chat, messages=[{"type": "service", "id": 2}]),
+                        dict(chat, id=None), dict(chat, messages=[dict(msg, id=None)]),
+                        dict(chat, messages=[dict(msg, date="2026-1-2T10:00:00")])]:
+            with self.subTest(chat=invalid), self.assertRaises(RadarError):
+                radar.import_file(self.write("chat.json", invalid))
+        self.assertEqual(radar.db.conn.execute("SELECT count(*) FROM messages").fetchone()[0], 0)
+
+    def test_out_of_range_date_is_an_input_error(self):
+        radar = self.radar()
+        with self.assertRaises(ValueError):
+            radar.parse_day("01.01.99999999999", "2026-12-01")
+
     def test_errors_are_explained(self):
         radar = self.radar()
         with self.assertRaisesRegex(RadarError, "Это не экспорт Telegram"):

@@ -126,7 +126,11 @@ class RadarView(ft.Column):
 
     # ---------- сводка дня ----------
     def shift_day(self, day: str, delta: int):
-        shifted = datetime.strptime(day, config.DAY_FORMAT) + timedelta(days=delta)
+        try:
+            shifted = datetime.strptime(day, config.DAY_FORMAT) + timedelta(days=delta)
+        except (OverflowError, ValueError):
+            snack(self.app_page, "Выберите другую дату.", error=True)
+            return
         self.day_query = shifted.strftime("%d.%m.%Y")
         self.refresh()
 
@@ -152,7 +156,7 @@ class RadarView(ft.Column):
                           on_click=lambda e: self.shift_day(summary["day"], 1)),
             ft.OutlinedButton("Показать", on_click=lambda e: self.go_day(field.value)),
             ft.Text(error, color=RED, size=13),
-        ], spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER)]
+        ], spacing=4, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER)]
         if summary is None:
             return self.column(controls)
 
@@ -167,7 +171,7 @@ class RadarView(ft.Column):
                               muted(f"{p['total']} / {p['important']} важных", 12)])
                       for p in summary["places"]]
         bars = []
-        for p, row in zip(summary["places"], place_rows):
+        for p, row in zip(summary["places"], place_rows, strict=True):
             bars.append(ft.Column([row, ft.ProgressBar(value=p["total"] / biggest, color=TEAL, bgcolor=LINE,
                                                        height=5)], spacing=3))
         controls += [self.heading("Где писали"), card(ft.Column(bars, spacing=10)),
