@@ -52,31 +52,17 @@ class StudyTests(unittest.TestCase):
         self.assertFalse(study.plans(self.other))
         with self.assertRaises(study.ai.AnalysisError):
             study.task_help(self.other, issue, "explain")
-        with self.assertRaises(study.ai.AnalysisError):
-            study.task_help(self.radar, issue, "review", "  ")
-        with self.assertRaises(study.ai.AnalysisError):
-            study.task_help(self.radar, issue, "review", "Доклад")
-        model.return_value = {"summary": "Есть текст", "gaps": "Нет вывода", "advice": "Добавить вывод"}
-        self.assertIn("Добавить вывод", study.task_help(self.radar, issue, "review", "Доклад"))
-        self.assertEqual(model.call_args.args[1]["draft"], "Доклад")
-        study.task_help(self.radar, issue, "explain", "Не отправлять")
-        self.assertNotIn("draft", model.call_args.args[1])
+        model.return_value = {"summary": "Подготовить доклад"}
+        self.assertEqual(study.task_help(self.radar, issue, "explain"), "Подготовить доклад")
+        self.assertEqual(set(study.ACTIONS), {"explain", "steps"})
 
-    def test_knowledge_is_per_subject_and_private(self):
-        threads = study.ai.archive(self.radar)
-        main, extra = study.subjects(threads + [(7, "Курс", "FAQ", "", "", None),
-                                               (8, "Личное", None, "", "", "personal_chat")])
-        self.assertEqual(extra, [(7, "FAQ"), (8, None)])
-        self.assertEqual(len(main), 2)
-        key, rows = study.knowledge_parts(self.radar, threads, [(5, "Экономика")])[0]
-        facts = [{"source": 1, "category": "Экзамены", "text": "Устный экзамен"},
-                 {"source": 2, "category": "Экзамены", "text": "Без источника"},
-                 {"source": 1, "category": "Другое", "text": "Лишнее"}]
-        study.save_facts(self.radar, rows, facts)
-        study.save_facts(self.radar, rows, facts, scanned=True)
-        self.assertEqual(study.knowledge(self.radar, key), {
-            "Экзамены": [(["Устный экзамен"], rows[0][1], rows[0][2])]})
-        self.assertEqual(study.knowledge(self.radar, (6, "Python")), {})
-        self.assertEqual(study.knowledge(self.other, key), {})
-        self.assertFalse(study.knowledge_parts(self.radar, threads, [key]))
-        self.assertTrue(study.knowledge_parts(self.radar, threads, [key], force=True))
+    def test_work_chat(self):
+        with patch.object(study.ai, "generate", return_value={"summary": "В четверг", "sources": [1]}):
+            db = sqlite3.connect(self.radar.db_path)
+            self.addCleanup(db.close)
+            with db:
+                db.execute("INSERT INTO messages VALUES(4,1,7,'Команда','Релиз','2026-03-10 09:00:00',"
+                           "'В четверг запускаем новую версию.',NULL)")
+            answer, refs = study.ask(self.radar, "Когда запускаем новую версию?", [])
+            self.assertEqual(answer, "В четверг")
+            self.assertEqual(refs[0][1], "Команда / Релиз")

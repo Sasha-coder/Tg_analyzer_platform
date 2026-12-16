@@ -172,18 +172,13 @@ def neural_view(page, account):
         show_tasks()
 
     assistant = study_view.assistant(page, account)
-    library, refresh_library = study_view.library(page, account, threads, names)
 
     def switch_tab(e):
         assistant.visible = tabs.selected_index == 0
         tasks.visible = tabs.selected_index == 1
         filter_card.visible = results.visible = status.visible = tabs.selected_index == 2
-        library.visible = tabs.selected_index == 3
         if tasks.visible:
             show_tasks()
-        elif library.visible:
-            refresh_library()
-            panel.update()
         else:
             panel.update()
 
@@ -192,7 +187,7 @@ def neural_view(page, account):
         options=[ft.dropdown.Option("all", "Все статусы"), *[ft.dropdown.Option(s) for s in ai.STATES]])
     tabs = ft.Tabs(selected_index=0, height=46, scrollable=True, on_change=switch_tab,
                    tabs=[ft.Tab(text="Ассистент"), ft.Tab(text="Все задания"),
-                         ft.Tab(text="Сводка"), ft.Tab(text="База знаний")])
+                         ft.Tab(text="Сводка")])
 
     def busy(active):
         progress.visible = cancel.visible = analyze_button.disabled = active
@@ -261,10 +256,6 @@ def neural_view(page, account):
                     issues.update(ai.save_tasks(radar, rows, data["tasks"]))
                     if tasks.visible:
                         show_tasks()
-                if data.get("facts"):
-                    study.save_facts(radar, rows, data["facts"])
-                    if library.visible:
-                        refresh_library()
                 digests.append(ai.digest(key, rows, data))
                 completed = i
                 progress.value = i / (len(parts) + 1)
@@ -323,7 +314,7 @@ def neural_view(page, account):
     filter_card.visible = status.visible = results.visible = False
     panel = Panel([
         ui.title("Нейронка"),
-        tabs, filter_card, progress, status, assistant, tasks, library, results,
+        tabs, filter_card, progress, status, assistant, tasks, results,
     ], expand=True, scroll=ft.ScrollMode.AUTO, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
     reset()
     return ft.Container(content=panel, alignment=ft.alignment.top_left)
