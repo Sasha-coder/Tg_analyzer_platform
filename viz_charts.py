@@ -18,6 +18,10 @@ IMPORTANT = "crimson"
 PEAK = "#E3A02F"
 
 
+def short_date(day: str) -> str:
+    return f"{day[8:10]}.{day[5:7]}"
+
+
 def kpi(by_day, places, senders, by_hour: dict, short) -> dict:
     """
     Ключевые цифры периода для карточек и подписи в Telegram. Списки приходят в порядке «по убыванию»
@@ -32,8 +36,10 @@ def kpi(by_day, places, senders, by_hour: dict, short) -> dict:
         "important_pct": round(100 * important / total) if total else 0,
         "peak_day": {"day": peak_day[0], "count": peak_day[1]} if peak_day else None,
         "peak_hour": {"hour": peak_hour, "count": by_hour[peak_hour]} if peak_hour is not None else None,
-        "top_place": {"name": short(places[0][0], config.PLACE_WIDTH), "count": places[0][1]} if places else None,
-        "top_sender": {"name": short(senders[0][0], config.NAME_WIDTH), "count": senders[0][2]} if senders else None,
+        "top_place": {"name": short(places[0][0] or config.UNKNOWN_CHAT, config.PLACE_WIDTH),
+                      "count": places[0][1]} if places else None,
+        "top_sender": {"name": short(senders[0][0] or config.UNKNOWN_SENDER, config.NAME_WIDTH),
+                       "count": senders[0][2]} if senders else None,
     }
 
 
@@ -46,7 +52,7 @@ def _empty(ax, text="Нет данных за период"):
 def draw_days(ax, by_day, days):
     if not by_day:
         return _empty(ax)
-    labels = [row[0][5:] for row in by_day]
+    labels = [short_date(row[0]) for row in by_day]
     totals = [row[1] for row in by_day]
     ax.plot(labels, totals, marker="o", color=ACCENT, label="все")
     ax.plot(labels, [row[2] or 0 for row in by_day], marker="o", color=IMPORTANT, label="важные")
@@ -64,8 +70,11 @@ def draw_days(ax, by_day, days):
 def _bars(ax, names, totals, important, title):
     if not names:
         return _empty(ax)
-    ax.barh(names, totals, color=ACCENT, label="все")
-    ax.barh(names, important, color=IMPORTANT, label="важные")
+    # Имена разных участников могут совпадать. Каждому нужна отдельная строка.
+    positions = range(len(names))
+    ax.barh(positions, totals, color=ACCENT, label="все")
+    ax.barh(positions, important, color=IMPORTANT, label="важные")
+    ax.set_yticks(positions, names)
     for index, value in enumerate(totals):
         ax.text(value, index, f" {value}", va="center", fontsize=8)
     ax.set_title(title)
@@ -74,12 +83,12 @@ def _bars(ax, names, totals, important, title):
 
 def draw_places(ax, places):
     """places — в порядке «по возрастанию», чтобы самый активный был сверху"""
-    _bars(ax, [row[0] for row in places], [row[1] for row in places], [row[2] or 0 for row in places],
+    _bars(ax, [row[0] or config.UNKNOWN_CHAT for row in places], [row[1] for row in places], [row[2] or 0 for row in places],
           "Темы и чаты")
 
 
 def draw_senders(ax, senders):
-    _bars(ax, [row[0] for row in senders], [row[2] for row in senders], [row[3] or 0 for row in senders],
+    _bars(ax, [row[0] or config.UNKNOWN_SENDER for row in senders], [row[2] for row in senders], [row[3] or 0 for row in senders],
           "Самые активные участники")
 
 
@@ -128,7 +137,7 @@ def render(by_day, places_asc, senders_asc, by_hour: dict, days: int, dark: bool
     result = {}
     fig = Figure(figsize=(14, 9), dpi=100)
     axes = list(fig.subplots(2, 2).flatten())
-    for ax, paint in zip(axes, painters.values()):
+    for ax, paint in zip(axes, painters.values(), strict=True):
         paint(ax)
     _style(fig, axes, dark)
     result["all"] = _png(fig)

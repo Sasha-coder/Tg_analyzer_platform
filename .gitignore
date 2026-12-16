@@ -7,6 +7,11 @@ stats/
 venv/
 
 uploads/
+logs/
+.env
+.env.local
+profile-keys.bin
+yandex.json
 
 # Local macOS helper and Swift module cache
 .native/

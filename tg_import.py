@@ -1,5 +1,6 @@
 import json
 import os
+import re
 
 import config
 
@@ -170,6 +171,8 @@ class Telegram_Export_Parser:
             (список сообщений в формате базы данных, множество id админов)
         """
         messages = chat.get("messages", [])
+        if type(chat["id"]) is not int:
+            raise ValueError("Invalid chat ID")
         topics = self.find_topics(messages)
         admins = self.find_admins(messages)
         pinned = self.find_pinned(messages)
@@ -180,6 +183,10 @@ class Telegram_Export_Parser:
         for msg in messages:
             if msg.get("type") != "message":
                 continue
+            stamp = re.fullmatch(r"([0-9]{4}-[0-9]{2}-[0-9]{2})[T ]([0-9]{1,2})(:[0-9]{2}:[0-9]{2})",
+                                 msg["date"])
+            if type(msg["id"]) is not int or not stamp:
+                raise ValueError("Invalid message ID or timestamp")
             from_id = msg.get("from_id") or ""
             records.append({
                 "chat_id": chat["id"],
@@ -189,7 +196,7 @@ class Telegram_Export_Parser:
                 "message_id": msg["id"],
                 "sender": msg.get("from") or config.UNKNOWN_SENDER,
                 "sender_id": from_id,
-                "date": msg["date"].replace("T", " "),
+                "date": f"{stamp[1]} {stamp[2].zfill(2)}{stamp[3]}",
                 "text": self.flatten_text(msg.get("text", "")),
                 "reply_to": msg.get("reply_to_message_id"),
                 "media": self.detect_media(msg),

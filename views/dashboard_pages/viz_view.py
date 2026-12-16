@@ -2,6 +2,7 @@ import flet as ft
 
 import config
 import telegram_report
+from viz_charts import short_date
 from context import Account, SessionExpired
 from views.ui import (GREEN, RED, AMBER, card, empty_state, error_state, error_text, hint, is_dark, muted,
                       report_error, snack, title)
@@ -11,14 +12,14 @@ STATUS = {"sent": ("отправлено", GREEN), "failed": ("ошибка", RE
           "new": ("в очереди", AMBER)}
 
 
-class VizView(ft.Column):
+class VizView(ft.Container):
     """
     Визуализация: период, ключевые цифры, четыре графика, сравнение последнего дня со средним
     и отправка дайджеста в Telegram
     """
 
     def __init__(self, page: ft.Page, account: Account):
-        super().__init__(spacing=14, expand=True, scroll=ft.ScrollMode.AUTO)
+        super().__init__(expand=True, alignment=ft.alignment.top_left)
         self.app_page = page
         self.account = account
         self.active = False
@@ -26,15 +27,16 @@ class VizView(ft.Column):
         self.days = config.STATS_DAYS if config.STATS_DAYS in config.VIZ_PERIODS else config.VIZ_PERIODS[-1]
         self.mode = "summary"
         self.stats = None
+        self.load_version = 0
         self.spinner = ft.ProgressRing(width=28, height=28)
         self.toggles = ft.Row(spacing=8, wrap=True, run_spacing=8)
         self.result = ft.Column(spacing=14)
         self.status_text = muted("", 13)
-        self.send_button = ft.FilledButton("Отправить в Telegram", icon="send",
+        self.send_button = ft.FilledButton("Отправить в Telegram", icon="send", disabled=True,
                                            on_click=lambda e: self.app_page.run_thread(self.send))
         self.journal = ft.Column(spacing=6)
         self.build_toggles()
-        self.controls = [
+        self.content = ft.Column([
             ft.Row([title("Визуализация"), ft.Container(expand=True),
                     ft.IconButton("refresh", tooltip="Обновить графики", on_click=lambda e: self.load())]),
             hint("Активность в чатах за выбранный период. «Сводка» показывает ключевые цифры и отдельные графики, "
@@ -42,12 +44,12 @@ class VizView(ft.Column):
             self.toggles, self.spinner, self.result,
             card(ft.Column([
                 ft.Text("Дайджест в Telegram", size=15, weight=ft.FontWeight.W_600),
-                muted("Бот пришлёт в ваш чат график и ключевые цифры. Тот же отчёт за тот же день "
+                muted("Бот отправит график и ключевые цифры в чат, заданный в настройках сервера. Тот же отчёт за тот же день "
                       "повторно не отправляется.", 13),
                 ft.Row([self.send_button, self.status_text], spacing=12, wrap=True),
                 self.journal,
             ], spacing=8)),
-        ]
+        ], spacing=14, expand=True, scroll=ft.ScrollMode.AUTO)
 
     # ---------- жизненный цикл ----------
     def did_mount(self):
@@ -56,6 +58,7 @@ class VizView(ft.Column):
 
     def will_unmount(self):
         self.active = False
+        self.load_version += 1
 
     # ---------- переключатели ----------
     def build_toggles(self):
@@ -82,26 +85,37 @@ class VizView(ft.Column):
             return
         self.mode = mode
         self.build_toggles()
-        self.result.controls = self.render_stats(self.stats)
+        if self.stats is not None:
+            self.result.controls = self.render_stats(self.stats)
         self.update()
 
     # ---------- загрузка ----------
     def load(self):
         if not self.active:
             return
+        self.load_version += 1
+        version, days = self.load_version, self.days
+        self.stats = None
+        self.result.controls = []
+        self.send_button.disabled = True
         self.spinner.visible = True
         self.update()
         try:
-            self.stats = self.account.radar().stats(dark=is_dark(self.app_page), days=self.days)
-            controls = self.render_stats(self.stats)
+            stats = self.account.radar().stats(dark=is_dark(self.app_page), days=days)
+            if version != self.load_version or not self.active:
+                return
             self.render_journal()
+            controls = self.render_stats(stats)
         except SessionExpired as error:
-            if self.active:
+            if self.active and version == self.load_version:
                 report_error(self.app_page, error)
             return
         except Exception as error:
+            stats = None
             controls = [error_state(error_text(error), lambda e: self.load())]
-        if self.active:
+        if self.active and version == self.load_version:
+            self.stats = stats
+            self.send_button.disabled = self.sending or stats is None
             self.result.controls = controls
             self.spinner.visible = False
             self.update()
@@ -119,7 +133,7 @@ class VizView(ft.Column):
         cards = [self.kpi_card("Сообщений", str(kpi["total"]), f"за {days} дн."),
                  self.kpi_card("Важных", str(kpi["important"]), f"{kpi['important_pct']}% от всех")]
         if kpi["peak_day"]:
-            cards.append(self.kpi_card("Пик по дням", kpi["peak_day"]["day"][5:],
+            cards.append(self.kpi_card("Пик по дням", short_date(kpi["peak_day"]["day"]),
                                        f"{kpi['peak_day']['count']} сообщений"))
         if kpi["peak_hour"]:
             cards.append(self.kpi_card("Пик по часам", f"{kpi['peak_hour']['hour']:02d}:00",
@@ -136,12 +150,14 @@ class VizView(ft.Column):
     def benchmark_card(bench: dict) -> ft.Control:
         diff = bench["diff"]
         word = "больше" if diff > 0 else "меньше"
+        comparison = f"на {abs(diff)} {word} среднего" if diff else "на уровне среднего"
+        icon = "trending_up" if diff > 0 else "trending_down" if diff < 0 else "trending_flat"
         return card(ft.Row([
-            ft.Icon("trending_up" if diff > 0 else "trending_down", color=GREEN if diff > 0 else RED),
+            ft.Icon(icon, color=GREEN if diff > 0 else RED if diff < 0 else None),
             ft.Column([
-                ft.Text(f"{bench['day'][5:]}: {bench['count']} сообщений — на {abs(diff)} {word} среднего",
+                ft.Text(f"{short_date(bench['day'])}: {bench['count']} сообщений — {comparison}",
                         size=15, weight=ft.FontWeight.W_600),
-                muted(f"Среднее за остальные дни периода: {bench['average']}", 13)], spacing=2),
+                muted(f"Среднее за остальные дни периода: {bench['average']}", 13)], spacing=2, expand=True),
         ], spacing=12))
 
     def render_stats(self, stats):
@@ -165,7 +181,8 @@ class VizView(ft.Column):
         rows = []
         for item in self.account.radar().report_history():
             label, color = STATUS.get(item["status"], (item["status"], None))
-            line = [ft.Text(f"{item['updated_at'][5:16]}  ·  {item['report_key']}", size=13),
+            when = f"{short_date(item['updated_at'])} {item['updated_at'][11:16]}"
+            line = [ft.Text(f"{when}  ·  {item['report_key']}", size=13),
                     ft.Text(label, size=13, color=color, weight=ft.FontWeight.W_600),
                     muted(f"попыток: {item['attempts']}", 12)]
             if item["telegram_message_id"]:
@@ -181,13 +198,16 @@ class VizView(ft.Column):
             self.status_text.value = ""
 
     def send(self):
-        if self.sending or not self.active:
+        if self.sending or not self.active or self.stats is None:
             return
+        days = self.stats["days"]
         self.sending = True
         self.send_button.disabled = True
         self.update()
         try:
-            result = self.account.radar().send_report(self.days)
+            result = self.account.radar().send_report(days)
+            if not self.active:
+                return
             status = result["status"]
             if status == "sent":
                 snack(self.app_page, f"Отправлено в Telegram (сообщение №{result['message_id']}).")
@@ -205,10 +225,12 @@ class VizView(ft.Column):
             snack(self.app_page, error_text(error), error=True)
         finally:
             self.sending = False
-            self.send_button.disabled = False
+            self.send_button.disabled = self.stats is None
             if self.active:
                 try:
                     self.render_journal()
-                except Exception:
-                    pass
+                except SessionExpired:
+                    self.app_page.go("/login")
+                except Exception as error:
+                    self.journal.controls = [error_state(error_text(error), lambda e: self.load())]
                 self.update()

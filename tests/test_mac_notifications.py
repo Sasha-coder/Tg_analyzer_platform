@@ -1,6 +1,7 @@
 """Native transport contract. Never launch an app or request a permission here."""
 from datetime import datetime
 import json
+import os
 from pathlib import Path
 import subprocess
 import unittest
@@ -25,8 +26,12 @@ class MacBridgeTests(unittest.TestCase):
             self.assertTrue(kwargs["check"])
             self.assertNotIn("Название", str(command))
             src, dst = (Path(command[command.index(flag) + 1]) for flag in ("--stdin", "--stdout"))
-            self.assertEqual(src.parent.stat().st_mode & 0o077, 0)
-            self.called.append(json.loads(src.read_text()))
+            self.assertEqual(src.parent, dst.parent)
+            self.assertTrue(dst.is_file())
+            if os.name == "posix":
+                self.assertEqual(src.parent.stat().st_mode & 0o077, 0)
+                self.assertEqual(dst.stat().st_mode & 0o077, 0)
+            self.called.append(json.loads(src.read_bytes()))
             dst.write_text(json.dumps(self.response))
 
         proc = patch.object(mac.subprocess, "run", side_effect=bridge)

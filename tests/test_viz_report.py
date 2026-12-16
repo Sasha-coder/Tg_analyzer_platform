@@ -8,6 +8,7 @@ import urllib.error
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import config
@@ -40,14 +41,21 @@ class VizReportTests(unittest.TestCase):
         self.service = RadarService(1, self.path)
         self.service.import_file(str(self.folder / "chat.json"))
         logger = logging.getLogger("tg_radar.report")
-        for handler in list(logger.handlers):
-            handler.close()
-            logger.removeHandler(handler)
+        self.enterContext(patch.object(logger, "handlers", []))
+        self.enterContext(patch.object(logger, "propagate", False))
+        self.addCleanup(logger.setLevel, logger.level)
+        self.addCleanup(self.close_log, logger)
         for target, value in (("REPORT_LOG_DIR", str(self.folder / "logs")), ("TELEGRAM_BOT_TOKEN", "123:SECRET"),
                               ("TELEGRAM_CHAT_ID", "-100500")):
             patcher = patch.object(config, target, value)
             patcher.start()
             self.addCleanup(patcher.stop)
+
+    @staticmethod
+    def close_log(logger):
+        for handler in list(logger.handlers):
+            logger.removeHandler(handler)
+            handler.close()
 
     def test_period_changes_numbers_and_images(self):
         week = self.service.stats(days=7)
@@ -62,6 +70,35 @@ class VizReportTests(unittest.TestCase):
 
     def test_dark_theme_renders(self):
         self.assertTrue(self.service.stats(dark=True, days=7)["png"])
+
+    def test_missing_sender_does_not_break_charts(self):
+        with closing(sqlite3.connect(self.path)) as conn, conn:
+            conn.execute("UPDATE messages SET sender=NULL, chat_name=NULL")
+        stats = self.service.stats(days=7)
+        self.assertEqual(stats["kpi"]["top_sender"]["name"], config.UNKNOWN_SENDER)
+        self.assertEqual(stats["kpi"]["top_place"]["name"], config.UNKNOWN_CHAT)
+        self.assertTrue(stats["charts"]["senders"])
+
+    def test_slow_load_cannot_overwrite_new_period(self):
+        from views.dashboard_pages.viz_view import VizView
+        account = SimpleNamespace(radar=lambda: self.service)
+        view = VizView(SimpleNamespace(theme_mode=None), account)
+        view.active = True
+        view.days = 30
+
+        def delayed(*, days, dark):
+            self.assertTrue(view.send_button.disabled)
+            if days == 30:
+                view.pick_period(7)
+            return {"days": days}
+
+        with patch.object(view, "update"), patch.object(self.service, "stats", delayed), \
+                patch.object(view, "render_stats", side_effect=lambda stats: [stats["days"]]):
+            view.load()
+        self.assertEqual(view.stats["days"], 7)
+        self.assertEqual(view.result.controls, [7])
+        self.assertFalse(view.spinner.visible)
+        self.assertFalse(view.send_button.disabled)
 
     def test_empty_account_has_no_stats(self):
         self.assertIsNone(RadarService(99, self.path).stats(days=7))
@@ -116,6 +153,14 @@ class VizReportTests(unittest.TestCase):
         self.assertEqual(result["status"], "failed")
         self.assertIn("TG_BOT_TOKEN", result["error"])
 
+    def test_incomplete_response_does_not_leave_report_busy(self):
+        with patch.object(telegram_report, "_call", return_value={}):
+            failed = telegram_report.deliver(self.path, 1, "key", b"x", "caption")
+        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(self.service.report_history()[0]["status"], "failed")
+        retry = telegram_report.deliver(self.path, 1, "key", b"x", "caption", lambda p, c: 10)
+        self.assertEqual(retry["status"], "sent")
+
 
 class FakeResponse(io.BytesIO):
     def __enter__(self):
@@ -156,6 +201,19 @@ class ApiTests(unittest.TestCase):
             self.call(http_error(401, {"ok": False, "description": "Unauthorized"}))
         self.assertIn("401", str(caught.exception))
         self.sleep.assert_not_called()
+
+    def test_bad_payload_is_a_safe_error(self):
+        for value in (None, [], {"ok": True}, {"ok": False, "description": "123:SECRET"},
+                      http_error(400, []), ValueError("123:SECRET")):
+            with self.subTest(value=value), self.assertRaises(TelegramError) as caught:
+                self.call(value)
+            self.assertNotIn("SECRET", str(caught.exception))
+
+    def test_bad_retry_delay(self):
+        error = http_error(429, {"parameters": {"retry_after": "unknown"}})
+        result = self.call(error, {"ok": True, "result": {"message_id": 13}})
+        self.assertEqual(result["message_id"], 13)
+        self.sleep.assert_called_once_with(1)
 
     def test_chat_not_found(self):
         with self.assertRaises(TelegramError) as caught:

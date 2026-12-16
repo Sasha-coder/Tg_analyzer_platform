@@ -3,3 +3,5 @@ flet[web]==0.27.6
 fastapi==0.115.12
 pywebpush==2.5.0
 qrcode==8.2
+requests>=2.32
+cryptography>=43

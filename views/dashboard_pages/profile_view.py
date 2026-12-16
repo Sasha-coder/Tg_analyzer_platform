@@ -9,6 +9,7 @@ import config
 import context
 from main import RadarError
 from views import ui
+from views.dashboard_pages.yandex_settings import yandex_card
 from views.ui import MUTED, NAVY, RED, card, muted, report_error, snack, title
 
 
@@ -63,6 +64,7 @@ class ProfileView(ft.Column):
                         ft.OutlinedButton("Сменить пароль", on_click=self.change_password)],
                        spacing=10, wrap=True),
             ], spacing=8)),
+            yandex_card(page, account),
             self.appearance_card(),
             card(ft.Column([
                 ft.Text("Данные для анализа", size=16, weight=ft.FontWeight.W_600, color=NAVY),

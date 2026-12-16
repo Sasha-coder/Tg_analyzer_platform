@@ -268,13 +268,11 @@ class RadarService:
     def report_caption(stats: dict) -> str:
         kpi = stats["kpi"]
 
-        def dm(day: str) -> str:  # ГГГГ-ММ-ДД -> ДД.ММ
-            return f"{day[8:10]}.{day[5:7]}"
-
-        lines = [f"TG Radar · дайджест за {stats['days']} дн. (по {dm(stats['last'])}.{stats['last'][:4]})",
+        last = viz_charts.short_date(stats["last"])
+        lines = [f"TG Radar · дайджест за {stats['days']} дн. (по {last}.{stats['last'][:4]})",
                  f"Сообщений: {kpi['total']}, важных: {kpi['important']} ({kpi['important_pct']}%)"]
         if kpi["peak_day"]:
-            lines.append(f"Пик: {dm(kpi['peak_day']['day'])} — {kpi['peak_day']['count']} сообщений")
+            lines.append(f"Пик: {viz_charts.short_date(kpi['peak_day']['day'])} — {kpi['peak_day']['count']} сообщений")
         if kpi["top_place"]:
             lines.append(f"Главный чат: {kpi['top_place']['name']} ({kpi['top_place']['count']})")
         if kpi["top_sender"]:

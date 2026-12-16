@@ -20,6 +20,7 @@ import urllib.request
 import uuid
 from contextlib import closing
 from datetime import datetime, timedelta
+from http.client import HTTPException
 
 import config
 
@@ -81,7 +82,7 @@ def _explain(code: int, description: str) -> str:
         return "Бот не может писать в этот чат (403). Добавьте бота в чат или нажмите Start."
     if code == 429:
         return "Telegram просит подождать (429). Повторите позже."
-    return f"Telegram ответил ошибкой {code}: {description}"
+    return f"Telegram ответил ошибкой {code}: {_scrub(description)}"
 
 
 def _multipart(fields: dict, file_field: str, filename: str, content: bytes):
@@ -109,24 +110,35 @@ def _call(method: str, body: bytes, content_type: str, attempts: int = 3, opener
         except urllib.error.HTTPError as error:
             try:
                 payload = json.loads(error.read().decode("utf-8"))
-            except (ValueError, OSError):
+            except (ValueError, OSError, HTTPException, RecursionError):
+                payload = {}
+            if not isinstance(payload, dict):
                 payload = {}
             description = str(payload.get("description", error.reason))
             if error.code == 429 or error.code >= 500:
                 problem = _explain(error.code, description)
-                wait = (payload.get("parameters") or {}).get("retry_after", attempt)
+                params = payload.get("parameters")
+                wait = params.get("retry_after") if isinstance(params, dict) else None
+                if type(wait) is not int or wait < 0:
+                    wait = attempt
                 if attempt < attempts:
-                    time.sleep(min(int(wait), 10))
+                    time.sleep(min(wait, 10))
                 continue
             raise TelegramError(_explain(error.code, description)) from None
-        except (urllib.error.URLError, TimeoutError, OSError) as error:
+        except (ValueError, RecursionError):
+            raise TelegramError("Некорректный запрос или ответ Telegram. Проверьте настройки бота и чат.") from None
+        except (urllib.error.URLError, TimeoutError, OSError, HTTPException) as error:
             problem = f"Нет связи с Telegram: {_scrub(str(error))}"
             if attempt < attempts:
                 time.sleep(attempt)
             continue
-        if payload.get("ok"):
+        if not isinstance(payload, dict) or type(payload.get("ok")) is not bool:
+            raise TelegramError("Некорректный ответ Telegram. Проверьте доставку в чате.")
+        if payload["ok"]:
+            if not isinstance(payload.get("result"), dict):
+                raise TelegramError("Telegram не подтвердил отправку. Проверьте доставку в чате.")
             return payload["result"]
-        raise TelegramError(_explain(0, str(payload.get("description", "неизвестная ошибка"))))
+        raise TelegramError(_explain(payload.get("error_code", 0), str(payload.get("description", "неизвестная ошибка"))))
     raise TelegramError(problem or "Telegram не ответил.")
 
 
@@ -138,7 +150,10 @@ def send_photo(png: bytes, caption: str) -> int:
         raise TelegramError("Не заданы TG_BOT_TOKEN и TG_REPORT_CHAT_ID. Смотрите инструкцию в README.")
     body, content_type = _multipart({"chat_id": config.TELEGRAM_CHAT_ID, "caption": caption[:1000]},
                                     "photo", "tg_radar_report.png", png)
-    return _call("sendPhoto", body, content_type)["message_id"]
+    message_id = _call("sendPhoto", body, content_type).get("message_id")
+    if type(message_id) is not int or message_id <= 0:
+        raise TelegramError("Telegram не вернул номер сообщения. Проверьте доставку в чате.")
+    return message_id
 
 
 def deliver(db_path: str, owner_id: int, report_key: str, png: bytes, caption: str, sender=None) -> dict:
