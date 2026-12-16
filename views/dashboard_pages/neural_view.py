@@ -10,6 +10,7 @@ from context import SessionExpired
 from views import ui
 from views.dashboard_pages import study_view
 from views.dashboard_pages.neural_calendar import open_calendar, period_text
+from views.dashboard_pages.task_check import TaskCheck
 
 
 def duration(minutes):
@@ -153,17 +154,22 @@ def neural_view(page, account):
         except Exception as error:
             ui.report_error(page, error)
             return
-        filtered = [row for row in saved if state_filter.value in ("all", row[1])]
+        filtered = [row for row in saved if state_filter.value in ("all", row[1])
+                    and (not check.only_new.value or row[0] in check.added)]
+        filtered.sort(key=lambda row: row[0] not in check.added)
         cards = [ui.muted(f"Все переписки и периоды · Найдено {len(filtered)} из {len(saved)}")]
         for issue, state, task, key, stamp, original in filtered[:limit]:
-            cards.append(task_card(page, account, issue, state, task, names.get(key, "Переписка"),
+            label = names.get(key, "Переписка")
+            if issue in check.added:
+                label = "Добавлено при проверке · " + label
+            cards.append(task_card(page, account, issue, state, task, label,
                                    stamp, original, show_tasks, plans.get(issue, [])))
         if len(filtered) > limit:
             cards.append(ft.TextButton("Показать ещё", on_click=more))
-        if not filtered:
+        if not filtered and not check.progress.visible:
             cards.append(ui.hint("Заданий с таким статусом пока нет." if saved else
-                                 "Запустите анализ на вкладке «Сводка». Найденные задания сохранятся здесь."))
-        tasks.controls = [state_filter, *cards]
+                                 "Нажмите «Проверить полноту» или запустите анализ на вкладке «Сводка»."))
+        tasks.controls = [check, state_filter, *cards]
         panel.update()
 
     def more(e):
@@ -189,8 +195,17 @@ def neural_view(page, account):
                    tabs=[ft.Tab(text="Ассистент"), ft.Tab(text="Все задания"),
                          ft.Tab(text="Сводка")])
 
+    def checking(active):
+        analyze_button.disabled = active
+        if active:
+            state_filter.value = "all"
+        analyze_button.update()
+
+    check = TaskCheck(page, account, names, earliest, latest, show_tasks, checking)
+
     def busy(active):
-        progress.visible = cancel.visible = analyze_button.disabled = active
+        progress.visible = cancel.visible = active
+        analyze_button.disabled = check.run_button.disabled = active or check.progress.visible
 
     def reset(e=None):
         nonlocal generation, completed

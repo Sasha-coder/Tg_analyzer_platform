@@ -86,6 +86,50 @@ class NeuralTests(unittest.TestCase):
         self.assertEqual(saved[0][:3], ("TG-1-1", "Готово", None))
         self.assertEqual(saved[0][-1], "А")
 
+    def test_check_only_adds_missing_tasks(self):
+        rows = ai.batches(self.radar, "01.02.2026", "", (5,))[0][1]
+        original = {"source": 1, "title": "Сделать отчёт"}
+        issue, = ai.save_tasks(self.radar, rows, [original])
+        ai.save_state(self.radar, issue, "Готово")
+        found = [{"source": 1, "title": "Подготовить отчёт"}, {"source": 1, "title": "Отправить график"}]
+        added = ai.save_tasks(self.radar, rows, found, only_new=True)
+        self.assertEqual(len(added), 1)
+        self.assertEqual(ai.save_tasks(self.radar, rows, found, only_new=True), [])
+        saved = ai.saved_tasks(self.radar)
+        self.assertEqual(saved[0][:3], (issue, "Готово", original))
+        self.assertEqual(saved[1][:3], (added[0], "К выполнению", found[1]))
+
+    def test_check_stop_ignores_late_answer(self):
+        from datetime import date
+        from views.dashboard_pages.task_check import TaskCheck
+        account = SimpleNamespace(radar=lambda: self.radar, user=lambda: {})
+        names = {None: "Все", (5, None): "Чат", (6, None): "Чат 2"}
+        check = TaskCheck(None, account, names, date(2026, 2, 1), date(2026, 2, 3), lambda: None, lambda _: None)
+        running, release = Event(), Event()
+
+        def fake_complete(rows, **kwargs):
+            self.assertTrue(kwargs["check"])
+            self.assertIs(kwargs["radar"], self.radar)
+            if rows[0][2] == "Б":
+                running.set()
+                release.wait(timeout=5)
+            return {"tasks": [{"source": 1, "title": "Задание"}]}
+
+        async def run():
+            pending = asyncio.create_task(check.run(None))
+            try:
+                self.assertTrue(await asyncio.to_thread(running.wait, 3))
+                check.stop(None)
+            finally:
+                release.set()
+                await pending
+
+        with patch.object(check, "update"), patch.object(ai, "complete", fake_complete):
+            asyncio.run(run())
+        self.assertFalse(check.run_button.disabled)
+        self.assertEqual(len(ai.saved_tasks(self.radar)), 1)
+        self.assertIn("остановлена", check.report.value)
+
     def test_one_summary_and_verified_chronology(self):
         parts = ai.batches(self.radar, "01.02.2026", "", None)
         digests = [ai.digest(key, rows, {
