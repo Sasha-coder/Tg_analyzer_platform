@@ -19,14 +19,13 @@ def display_time(stamp):
     return datetime.fromisoformat(stamp).strftime("%d.%m.%Y %H:%M")
 
 
-def task_card(page, account, issue, state, task, label, source):
-    _, stamp, original, _, _ = source
-
+def task_card(page, account, issue, state, task, label, stamp, original, changed):
     def change_state(e):
         nonlocal state
         try:
             ai.save_state(account.radar(), issue, e.control.value)
             state = e.control.value
+            changed()
         except Exception as error:
             e.control.value = state
             e.control.update()
@@ -35,9 +34,6 @@ def task_card(page, account, issue, state, task, label, source):
     dropdown = ft.Dropdown(
         value=state, dense=True, width=196, label="Статус", on_change=change_state,
         options=[ft.dropdown.Option(s) for s in ai.STATES])
-    icon, color = {"Высокий": ("keyboard_double_arrow_up", ui.RED),
-                   "Средний": ("drag_handle", ui.AMBER),
-                   "Низкий": ("keyboard_double_arrow_down", ui.TEAL)}[task["priority"]]
 
     def field(name, value):
         return ft.Column([ui.muted(name), ft.Text(value, selectable=True)], spacing=3, tight=True)
@@ -47,6 +43,15 @@ def task_card(page, account, issue, state, task, label, source):
         ft.Row([ft.Row([ft.Icon("assignment_outlined", color=ui.TEAL, size=19),
                         ft.Text(issue, weight="bold", color=ui.TEAL)], tight=True), dropdown],
                wrap=True, alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
+    ]
+    if task is None:
+        details.extend([ui.muted("Исходное сообщение · " + display_time(stamp)),
+                        ft.Text(original, selectable=True)])
+        return ui.card(ft.Column(details, spacing=12))
+    icon, color = {"Высокий": ("keyboard_double_arrow_up", ui.RED),
+                   "Средний": ("drag_handle", ui.AMBER),
+                   "Низкий": ("keyboard_double_arrow_down", ui.TEAL)}[task["priority"]]
+    details.extend([
         ui.title(task["title"], 18),
         ft.Row([
             ft.Column([ui.muted("Приоритет"), ft.Row([ft.Icon(icon, color=color, size=18),
@@ -56,12 +61,36 @@ def task_card(page, account, issue, state, task, label, source):
         ], wrap=True, spacing=32),
         ft.Divider(height=8, color=ui.LINE),
         field("Описание", task["explanation"]),
-    ]
+    ])
     if task["criteria"]:
         details.append(field("Критерии приёмки", "\n".join("• " + line for line in task["criteria"])))
     details.append(ft.ExpansionTile(title=ft.Text("Источник · " + display_time(stamp), size=13),
                                     controls=[ft.Text(original, selectable=True)]))
     return ui.card(ft.Column(details, spacing=12))
+
+
+def overview(result, names, period):
+    cards = [ui.card(ft.Column([
+        ui.title("Главное за период", 18), ui.muted(period),
+        ft.Text(result["summary"], selectable=True, size=15),
+    ]))]
+    timeline = [ui.title("Хронология событий", 17)]
+    previous = None
+    for stamp, key, text in result["events"]:
+        day, time = display_time(stamp).split()
+        if day != previous:
+            timeline.append(ft.Text(day, color=ui.TEAL, weight="bold", size=14))
+            previous = day
+        timeline.append(ft.Row([
+            ft.Column([ft.Icon("radio_button_checked", size=14, color=ui.TEAL),
+                       ft.Container(width=2, height=28, bgcolor=ui.LINE)],
+                      horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=3),
+            ft.Column([ui.muted(f"{time} · {names[key]}"), ft.Text(text, selectable=True)],
+                      expand=True, spacing=4),
+        ], vertical_alignment=ft.CrossAxisAlignment.START))
+    if result["events"]:
+        cards.append(ui.card(ft.Column(timeline, spacing=12)))
+    return cards
 
 
 def choices(threads):
@@ -100,52 +129,66 @@ def neural_view(page, account):
     generation = 0
     status = ft.Text(color=ui.MUTED, size=13)
     progress = ft.ProgressBar(visible=False, color=ui.TEAL)
-    summaries, tasks = [], []
+    completed = 0
+    limit = 15
     results = ft.Column(spacing=10, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+    tasks = ft.Column(visible=False, spacing=12, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
 
     class Panel(ft.Column):
         def will_unmount(self):
             nonlocal generation
             generation += 1
 
-    def render(e=None):
-        results.controls = list(tasks if tabs.selected_index else summaries)
-        if tabs.selected_index and not tasks:
-            text = ("В обработанных сообщениях заданий не найдено." if summaries else
-                    "Здесь появятся задания с приоритетом, статусом и критериями приёмки.")
-            results.controls = [ui.hint(text)]
-        if e:
-            results.update()
+    def show_tasks(e=None):
+        nonlocal limit
+        if e is not None:
+            limit = 15
+        try:
+            saved = ai.saved_tasks(account.radar())
+        except Exception as error:
+            ui.report_error(page, error)
+            return
+        filtered = [row for row in saved if state_filter.value in ("all", row[1])]
+        cards = [ui.muted(f"Все переписки и периоды · Найдено {len(filtered)} из {len(saved)}")]
+        for issue, state, task, key, stamp, original in filtered[:limit]:
+            cards.append(task_card(page, account, issue, state, task, names.get(key, "Переписка"),
+                                   stamp, original, show_tasks))
+        if len(filtered) > limit:
+            cards.append(ft.TextButton("Показать ещё", on_click=more))
+        if not filtered:
+            cards.append(ui.hint("Заданий с таким статусом пока нет." if saved else
+                                 "Запустите анализ на вкладке «Сводка». Найденные задания сохранятся здесь."))
+        tasks.controls = [state_filter, *cards]
+        panel.update()
 
-    tabs = ft.Tabs(selected_index=0, height=46, on_change=render,
-                   tabs=[ft.Tab(text="Сводка"), ft.Tab(text="Задания")])
+    def more(e):
+        nonlocal limit
+        limit += 15
+        show_tasks()
 
-    def add_result(label, rows, data, states):
-        sources = ai.messages_by_number(rows)
-        times = dict.fromkeys(display_time(row[1]) for row in (rows[0], rows[-1]))
-        summaries.append(ui.card(ft.Column([
-            ui.title(label, 16), ui.muted(" — ".join(times)),
-            ft.Text(data["summary"], selectable=True),
-        ])))
-        ordinals = Counter()
-        for task in data["tasks"]:
-            source = sources[task["source"]]
-            _, _, _, ref, offset = source
-            ordinals[ref, offset] += 1
-            issue = f"TG-{ref}" + (f".{offset}" if offset else "") + f"-{ordinals[ref, offset]}"
-            state = states.get(issue, ai.STATES[0])
-            tasks.append(task_card(page, account, issue, state, task, label, source))
+    def switch_tab(e):
+        tasks.visible = bool(tabs.selected_index)
+        filter_card.visible = results.visible = status.visible = not tasks.visible
+        if tasks.visible:
+            show_tasks()
+        else:
+            panel.update()
+
+    state_filter = ft.Dropdown(
+        label="Статус", value="all", dense=True, width=220, on_change=show_tasks,
+        options=[ft.dropdown.Option("all", "Все статусы"), *[ft.dropdown.Option(s) for s in ai.STATES]])
+    tabs = ft.Tabs(selected_index=0, height=46, on_change=switch_tab,
+                   tabs=[ft.Tab(text="Сводка"), ft.Tab(text="Все задания")])
 
     def busy(active):
         progress.visible = cancel.visible = analyze_button.disabled = active
 
     def reset(e=None):
-        nonlocal generation
+        nonlocal generation, completed
         generation += 1
         busy(False)
-        summaries.clear()
-        tasks.clear()
-        render()
+        completed = 0
+        results.controls = []
         status.color = ui.MUTED
         selected = options[int(chat.value)]
         first, last = bounds(threads, selected)
@@ -168,10 +211,11 @@ def neural_view(page, account):
         nonlocal generation
         generation += 1
         busy(False)
-        status.value = f"{period_text(start, end)} · Анализ остановлен. Обработано частей — {len(summaries)}."
+        status.value = f"{period_text(start, end)} · Анализ остановлен. Обработано частей — {completed}."
         panel.update()
 
     async def analyze(e):
+        nonlocal completed
         if analyze_button.disabled:
             return
         reset()
@@ -188,9 +232,7 @@ def neural_view(page, account):
                                             end.strftime("%d.%m.%Y"), selected)
             if current != generation:
                 return
-            states = ai.task_states(radar)
-            totals = Counter(k for k, _ in parts)
-            seen = Counter()
+            digests, issues = [], set()
             for i, (key, rows) in enumerate(parts, 1):
                 if current != generation:
                     return
@@ -201,12 +243,33 @@ def neural_view(page, account):
                 if current != generation:
                     return
                 account.user()
-                seen[key] += 1
-                suffix = f" · часть {seen[key]} из {totals[key]}" if totals[key] > 1 else ""
-                add_result(names[key] + suffix, rows, data, states)
-                progress.value = i / len(parts)
-                render()
-            status.value = f"{period} · Переписок — {len(totals)} · Заданий — {len(tasks)}"
+                if data["tasks"]:
+                    issues.update(ai.save_tasks(radar, rows, data["tasks"]))
+                    if tasks.visible:
+                        show_tasks()
+                digests.append(ai.digest(key, rows, data))
+                completed = i
+                progress.value = i / (len(parts) + 1)
+
+            # Ограничиваем размер каждого запроса, пока не останется один итог за период.
+            if len(digests) > 1:
+                status.value = f"{period} · Собираю общую сводку и хронологию…"
+                panel.update()
+            digests.sort(key=lambda item: item["start"])
+            while len(digests) > 1:
+                merged = []
+                for offset in range(0, len(digests), 6):
+                    group = digests[offset:offset + 6]
+                    account.user()
+                    result = group[0] if len(group) == 1 else await asyncio.to_thread(ai.merge_digests, group)
+                    if current != generation:
+                        return
+                    merged.append(result)
+                digests = merged
+            account.user()
+            results.controls = overview(digests[0], names, period)
+            count = len({key for key, _ in parts})
+            status.value = f"{period} · Переписок — {count} · Заданий за период — {len(issues)}"
         except SessionExpired:
             if current == generation:
                 page.go("/login")
@@ -215,8 +278,8 @@ def neural_view(page, account):
                 message = str(error) if isinstance(error, ai.AnalysisError) else ui.error_text(error)
                 status.color = ui.RED
                 status.value = f"{period} · {message}"
-                if summaries:
-                    status.value += f" Обработано частей — {len(summaries)} из {len(parts)}."
+                if completed:
+                    status.value += f" Обработано частей — {completed} из {len(parts)}. Найденные задания сохранены."
         finally:
             if current == generation:
                 busy(False)
@@ -238,10 +301,10 @@ def neural_view(page, account):
                 ft.TextButton("Весь период", on_click=lambda e: preset())], wrap=True),
         ft.Row([analyze_button, cancel], wrap=True),
     ], spacing=12, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+    filter_card = ui.card(filters)
     panel = Panel([
         ui.title("Нейронка"),
-        ui.hint("YandexGPT подготовит отдельную сводку для каждой ветки и выделит задания."),
-        ui.card(filters), progress, status, tabs, results,
+        tabs, filter_card, progress, status, tasks, results,
     ], expand=True, scroll=ft.ScrollMode.AUTO, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
     reset()
     return ft.Container(content=panel, alignment=ft.alignment.top_left)

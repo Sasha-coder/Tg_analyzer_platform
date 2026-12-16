@@ -62,6 +62,43 @@ class NeuralTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ai.save_state(self.radar, "TG-1-1", "wrong")
 
+    def test_saved_tasks_across_periods_and_accounts(self):
+        first = ai.batches(self.radar, "01.02.2026", "", (5,))[0][1]
+        last = ai.batches(self.radar, "03.02.2026", "", (5,))[0][1]
+        issue, second = ai.save_tasks(self.radar, first, [
+            {"source": 1, "title": "Сделать отчёт"}, {"source": 1, "title": "Прислать график"}])
+        ai.save_state(self.radar, issue, "В работе")
+        ai.save_tasks(self.radar, last, [{"source": 1, "title": "Сдать тест"}])
+        ai.save_tasks(self.radar, first, [{"source": 1, "title": "Подготовить отчёт"}])
+        saved = ai.saved_tasks(self.radar)
+        self.assertEqual(len(saved), 3)
+        self.assertEqual(saved[0][-1], "Г")
+        self.assertEqual(saved[1][:3], (issue, "В работе", {"source": 1, "title": "Подготовить отчёт"}))
+        ai.save_state(self.radar, second, "Готово")
+        self.assertEqual(ai.saved_tasks(self.radar)[2][1], "Готово")
+        self.assertFalse(ai.saved_tasks(SimpleNamespace(db_path=self.radar.db_path, owner_id=2)))
+
+    def test_legacy_task_requires_owned_message(self):
+        ai.save_state(self.radar, "TG-1-1", "Готово")
+        ai.save_state(self.radar, "TG-2-1", "В работе")  # сообщение другого аккаунта
+        saved = ai.saved_tasks(self.radar)
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(saved[0][:3], ("TG-1-1", "Готово", None))
+        self.assertEqual(saved[0][-1], "А")
+
+    def test_one_summary_and_verified_chronology(self):
+        parts = ai.batches(self.radar, "01.02.2026", "", None)
+        digests = [ai.digest(key, rows, {
+            "summary": "Часть", "events": [{"source": 1, "text": rows[0][2]},
+                                           {"source": 111, "text": "Ложная ссылка"}]})
+                   for key, rows in reversed(parts)]
+        with patch.object(ai, "generate", return_value={"summary": "Итог", "ids": [2, 1, 1, 777]}):
+            result = ai.merge_digests(digests)
+        self.assertEqual(result["summary"], "Итог")
+        self.assertEqual(result["events"], [
+            ("2026-02-01 00:00:00", (5, None), "А"),
+            ("2026-02-01 14:15:00", (6, None), "Б")])
+
     def test_late_response_cannot_replace_new_period(self):
         from views.dashboard_pages.neural_view import neural_view
         account = SimpleNamespace(radar=lambda: self.radar, user=lambda: {})
