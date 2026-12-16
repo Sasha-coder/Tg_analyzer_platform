@@ -1,17 +1,12 @@
 """Чтение архива и анализ отдельных чатов через Yandex AI Studio."""
 import json
-import os
 import re
 import sqlite3
 from collections import Counter
 from contextlib import closing
 from datetime import datetime
-from pathlib import Path
+from yandex_gpt import AnalysisError, generate
 
-import requests
-
-URL = "https://ai.api.cloud.yandex.net/foundationModels/v1/completion"
-SETTINGS = Path.home() / ".tg-radar" / "yandex.json"
 STATES = ("К выполнению", "В работе", "Готово")
 PRIORITIES = ("Высокий", "Средний", "Низкий")
 PROMPT = """Ты помогаешь разбирать рабочие, личные и учебные переписки. На входе массив сообщений одной ветки переписки
@@ -45,57 +40,11 @@ MERGE_PROMPT = """Составь по-русски один связный ит�
 Для хронологии выбери до 10 самых важных событий за период, без повторов. В ids укажи только
 присланные номера событий. Если нет событий, верни пустой список."""
 
-class AnalysisError(Exception):
-    pass
 
-
-def credentials():
-    key, folder = os.getenv("YANDEX_API_KEY"), os.getenv("YANDEX_FOLDER_ID")
-    if not (key and folder):
-        try:
-            settings = json.loads(SETTINGS.read_text(encoding="utf-8-sig"))
-            key, folder = settings["api_key"], settings["folder_id"]
-        except (OSError, ValueError, TypeError, KeyError):
-            raise AnalysisError("Настройте доступ к Yandex AI Studio по инструкции docs/neural.md.") from None
-    if not all(isinstance(s, str) and s.strip() for s in (key, folder)):
-        raise AnalysisError("Проверьте ключ и каталог Yandex AI Studio.")
-    return key.strip(), folder.strip()
-
-
-def generate(prompt, content):
-    key, folder = credentials()
-    payload = {
-        "modelUri": f"gpt://{folder}/yandexgpt/latest",
-        "completionOptions": {"temperature": 0.1, "maxTokens": "3500"},
-        "jsonObject": True,
-        "messages": [{"role": "system", "text": prompt},
-                     {"role": "user", "text": json.dumps(content, ensure_ascii=False)}],
-    }
+def complete(messages, *, radar=None):
+    data = generate(PROMPT, [row[:3] for row in messages], radar=radar)
     try:
-        response = requests.post(URL, json=payload, timeout=(6, 65), allow_redirects=False,
-                                 headers={"Authorization": "Api-Key " + key, "x-data-logging-enabled": "false"})
-    except requests.RequestException:
-        raise AnalysisError("Нет ответа от Yandex AI Studio. Проверьте подключение и повторите.") from None
-    if response.status_code in (401, 403):
-        raise AnalysisError("Проверьте права ключа и каталог Yandex AI Studio.")
-    if response.status_code == 429:
-        raise AnalysisError("Превышен лимит запросов Yandex. Повторите позже.")
-    if response.status_code != 200:
-        raise AnalysisError(f"Ошибка Yandex AI Studio (HTTP {response.status_code}).")
-    try:
-        raw = response.json()["result"]["alternatives"][0]["message"]["text"]
-        data = json.loads(raw)
-        if not isinstance(data["summary"], str) or not data["summary"].strip():
-            raise ValueError
-        return data
-    except (ValueError, KeyError, IndexError, TypeError):
-        raise AnalysisError("Модель вернула неполный результат. Попробуйте меньший период.") from None
-
-
-def complete(messages):
-    data = generate(PROMPT, [row[:3] for row in messages])
-    try:
-        if not isinstance(data["tasks"], list):
+        if not isinstance(data["tasks"], list) or not isinstance(data.get("events", []), list):
             raise ValueError
         sources = messages_by_number(messages)
         for task in data["tasks"]:
@@ -130,7 +79,7 @@ def digest(key, rows, data):
             "events": sorted(events, key=lambda event: event[0])[:6]}
 
 
-def merge_digests(parts):
+def merge_digests(parts, *, radar=None):
     """Модель выбирает события, а даты и названия веток остаются из локального архива."""
     events, content = {}, []
     for part in sorted(parts, key=lambda item: item["start"]):
@@ -140,7 +89,7 @@ def merge_digests(parts):
             events[number] = event
             candidates.append([number, event[0], event[2][:300]])
         content.append([part["start"], part["end"], part["summary"][:1500], candidates])
-    data = generate(MERGE_PROMPT, content)
+    data = generate(MERGE_PROMPT, content, radar=radar)
     ids = data.get("ids")
     valid = [i for i in ids if type(i) is int and i in events] if isinstance(ids, list) else []
     chosen = [events[i] for i in dict.fromkeys(valid or events)][:10]

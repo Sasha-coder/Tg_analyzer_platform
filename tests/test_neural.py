@@ -109,7 +109,8 @@ class NeuralTests(unittest.TestCase):
         results = panel.controls[-1]
         running, release = Event(), Event()
 
-        def fake_complete(rows):
+        def fake_complete(rows, *, radar):
+            self.assertIs(radar, self.radar)
             body = rows[0][2]
             if body == "А":
                 running.set()
@@ -139,8 +140,27 @@ class NeuralTests(unittest.TestCase):
             with self.assertRaises(ai.AnalysisError):
                 ai.batches(self.radar, start, end)
 
-    @patch.object(ai, "credentials", return_value=("test-key", "test-folder"))
-    @patch.object(ai.requests, "post")
+    def test_merge_failure_keeps_partial_results(self):
+        from views.dashboard_pages.neural_view import neural_view
+        account = SimpleNamespace(radar=lambda: self.radar, user=lambda: {})
+        panel = neural_view(None, account).content
+        filters = panel.controls[2].content.controls
+        button = filters[2].controls[0]
+        with patch.object(panel, "update"), patch.object(ai, "generate", side_effect=[
+                {"summary": "Первая часть", "tasks": []},
+                {"summary": "Вторая часть", "tasks": []},
+                ai.AnalysisError("Лимит запросов")]) as generate:
+            filters[1].controls[3].on_click(None)
+            asyncio.run(button.on_click(None))
+        self.assertIn("Лимит запросов", panel.controls[4].value)
+        self.assertFalse(button.disabled)
+        controls = panel.controls[-1].controls[0].content.controls
+        self.assertEqual([item.value for item in controls[1:]], ["Первая часть", "Вторая часть"])
+        self.assertEqual(generate.call_count, 3)
+        self.assertTrue(all(call.kwargs["radar"] is self.radar for call in generate.call_args_list))
+
+    @patch("yandex_gpt.credentials", return_value=("test-key", "test-folder"))
+    @patch("yandex_gpt.requests.post")
     def test_api_validation(self, post, credentials):
         response = post.return_value
         response.status_code = 200

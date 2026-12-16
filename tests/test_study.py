@@ -58,6 +58,7 @@ class StudyTests(unittest.TestCase):
         model.return_value = {"summary": "Подготовить доклад"}
         self.assertEqual(study.task_help(self.radar, issue, "explain"), "Подготовить доклад")
         self.assertEqual(set(study.ACTIONS), {"explain", "steps"})
+        self.assertTrue(all(call.kwargs["radar"] is self.radar for call in model.call_args_list))
 
     def test_work_chat(self):
         with patch.object(study.ai, "generate", return_value={"summary": "В четверг", "sources": [1]}):
@@ -101,6 +102,7 @@ class StudyTests(unittest.TestCase):
                              {"summary": "Нужен доклад", "sources": ["1"]}]
         answer, refs = study.ask(self.radar, "Как подготовиться к выступлению?", [])
         self.assertEqual(answer, "Нужен доклад")
+        self.assertTrue(all(call.kwargs["radar"] is self.radar for call in model.call_args_list))
         self.assertIn("доклад", refs[0][-1])
         self.assertNotIn("Чужой", str(model.call_args_list))
 

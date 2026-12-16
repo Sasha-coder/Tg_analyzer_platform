@@ -248,7 +248,7 @@ def neural_view(page, account):
                 account.user()
                 status.value = f"{period} · {i} из {len(parts)} · {names[key]}"
                 panel.update()
-                data = await asyncio.to_thread(ai.complete, rows)
+                data = await asyncio.to_thread(ai.complete, rows, radar=radar)
                 if current != generation:
                     return
                 account.user()
@@ -270,7 +270,7 @@ def neural_view(page, account):
                 for offset in range(0, len(digests), 6):
                     group = digests[offset:offset + 6]
                     account.user()
-                    result = group[0] if len(group) == 1 else await asyncio.to_thread(ai.merge_digests, group)
+                    result = group[0] if len(group) == 1 else await asyncio.to_thread(ai.merge_digests, group, radar=radar)
                     if current != generation:
                         return
                     merged.append(result)
@@ -289,6 +289,10 @@ def neural_view(page, account):
                 status.value = f"{period} · {message}"
                 if completed:
                     status.value += f" Обработано частей — {completed} из {len(parts)}. Найденные задания сохранены."
+                    results.controls = [ui.card(ft.Column([
+                        ui.title("Частичные результаты", 16),
+                        *[ft.Text(item["summary"], selectable=True) for item in digests],
+                    ]))]
         finally:
             if current == generation:
                 busy(False)

@@ -63,11 +63,12 @@ def ask(radar, question, history):
         previous = " ".join(q for q, _ in history[-3:])
     rows = search(radar, question, previous)
     data = {}
+    invalid_sources = False
     for attempt in range(2):
         if attempt:
             extra = keywords(data)
             if not extra:
-                expansion = ai.generate(EXPAND, context)
+                expansion = ai.generate(EXPAND, context, radar=radar)
                 extra = keywords(expansion) or expansion["summary"]
             # Добавляем новые совпадения, сохраняя самые релевантные реплики первого прохода.
             more = search(radar, question, previous, expanded=extra,
@@ -80,10 +81,13 @@ def ask(radar, question, history):
         data = ai.generate(CHAT, {
             **context,
             "messages": [[n, stamp, label, excerpt] for n, (stamp, label, excerpt, _) in enumerate(rows, 1)],
-        })
+        }, radar=radar)
         valid = source_numbers(data.get("sources"), len(rows))
         if valid:
             return data["summary"], [rows[n-1] for n in valid]
+        invalid_sources = data.get("sources") != []
+    if invalid_sources:
+        return "YandexGPT не указал корректные источники. Попробуйте повторить вопрос.", []
     return "Не нашёл подтверждённого ответа. Уточните чат, участника или примерную дату.", []
 
 
@@ -108,7 +112,7 @@ def task_help(radar, issue, action):
         raise ai.AnalysisError("Задание недоступно.")
     offset = int(issue.split(".")[1].split("-")[0]) if "." in issue else 0
     content = {"source": row[1][offset:offset+12000], "task": json.loads(row[0]) if row[0] else None}
-    result = ai.generate(RULES + "\n" + ACTIONS[action], content)
+    result = ai.generate(RULES + "\n" + ACTIONS[action], content, radar=radar)
     if action == "steps":
         steps = result.get("steps")
         if not isinstance(steps, list) or not steps or not all(isinstance(s, str) and s.strip() for s in steps):
