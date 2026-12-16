@@ -5,8 +5,10 @@ from datetime import date, datetime, timedelta
 import flet as ft
 
 import neural_analysis as ai
+import neural_study as study
 from context import SessionExpired
 from views import ui
+from views.dashboard_pages import study_view
 from views.dashboard_pages.neural_calendar import open_calendar, period_text
 
 
@@ -19,7 +21,7 @@ def display_time(stamp):
     return datetime.fromisoformat(stamp).strftime("%d.%m.%Y %H:%M")
 
 
-def task_card(page, account, issue, state, task, label, stamp, original, changed):
+def task_card(page, account, issue, state, task, label, stamp, original, changed, steps):
     def change_state(e):
         nonlocal state
         try:
@@ -46,7 +48,7 @@ def task_card(page, account, issue, state, task, label, stamp, original, changed
     ]
     if task is None:
         details.extend([ui.muted("Исходное сообщение · " + display_time(stamp)),
-                        ft.Text(original, selectable=True)])
+                        ft.Text(original, selectable=True), study_view.task_tools(page, account, issue, steps)])
         return ui.card(ft.Column(details, spacing=12))
     icon, color = {"Высокий": ("keyboard_double_arrow_up", ui.RED),
                    "Средний": ("drag_handle", ui.AMBER),
@@ -64,6 +66,7 @@ def task_card(page, account, issue, state, task, label, stamp, original, changed
     ])
     if task["criteria"]:
         details.append(field("Критерии приёмки", "\n".join("• " + line for line in task["criteria"])))
+    details.append(study_view.task_tools(page, account, issue, steps))
     details.append(ft.ExpansionTile(title=ft.Text("Источник · " + display_time(stamp), size=13),
                                     controls=[ft.Text(original, selectable=True)]))
     return ui.card(ft.Column(details, spacing=12))
@@ -144,7 +147,9 @@ def neural_view(page, account):
         if e is not None:
             limit = 15
         try:
-            saved = ai.saved_tasks(account.radar())
+            radar = account.radar()
+            saved = ai.saved_tasks(radar)
+            plans = study.plans(radar)
         except Exception as error:
             ui.report_error(page, error)
             return
@@ -152,7 +157,7 @@ def neural_view(page, account):
         cards = [ui.muted(f"Все переписки и периоды · Найдено {len(filtered)} из {len(saved)}")]
         for issue, state, task, key, stamp, original in filtered[:limit]:
             cards.append(task_card(page, account, issue, state, task, names.get(key, "Переписка"),
-                                   stamp, original, show_tasks))
+                                   stamp, original, show_tasks, plans.get(issue, [])))
         if len(filtered) > limit:
             cards.append(ft.TextButton("Показать ещё", on_click=more))
         if not filtered:
@@ -166,19 +171,28 @@ def neural_view(page, account):
         limit += 15
         show_tasks()
 
+    assistant = study_view.assistant(page, account)
+    library, refresh_library = study_view.library(page, account, threads, names)
+
     def switch_tab(e):
-        tasks.visible = bool(tabs.selected_index)
-        filter_card.visible = results.visible = status.visible = not tasks.visible
+        assistant.visible = tabs.selected_index == 0
+        tasks.visible = tabs.selected_index == 1
+        filter_card.visible = results.visible = status.visible = tabs.selected_index == 2
+        library.visible = tabs.selected_index == 3
         if tasks.visible:
             show_tasks()
+        elif library.visible:
+            refresh_library()
+            panel.update()
         else:
             panel.update()
 
     state_filter = ft.Dropdown(
         label="Статус", value="all", dense=True, width=220, on_change=show_tasks,
         options=[ft.dropdown.Option("all", "Все статусы"), *[ft.dropdown.Option(s) for s in ai.STATES]])
-    tabs = ft.Tabs(selected_index=0, height=46, on_change=switch_tab,
-                   tabs=[ft.Tab(text="Сводка"), ft.Tab(text="Все задания")])
+    tabs = ft.Tabs(selected_index=0, height=46, scrollable=True, on_change=switch_tab,
+                   tabs=[ft.Tab(text="Ассистент"), ft.Tab(text="Все задания"),
+                         ft.Tab(text="Сводка"), ft.Tab(text="База знаний")])
 
     def busy(active):
         progress.visible = cancel.visible = analyze_button.disabled = active
@@ -247,6 +261,10 @@ def neural_view(page, account):
                     issues.update(ai.save_tasks(radar, rows, data["tasks"]))
                     if tasks.visible:
                         show_tasks()
+                if data.get("facts"):
+                    study.save_facts(radar, rows, data["facts"])
+                    if library.visible:
+                        refresh_library()
                 digests.append(ai.digest(key, rows, data))
                 completed = i
                 progress.value = i / (len(parts) + 1)
@@ -302,9 +320,10 @@ def neural_view(page, account):
         ft.Row([analyze_button, cancel], wrap=True),
     ], spacing=12, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
     filter_card = ui.card(filters)
+    filter_card.visible = status.visible = results.visible = False
     panel = Panel([
         ui.title("Нейронка"),
-        tabs, filter_card, progress, status, tasks, results,
+        tabs, filter_card, progress, status, assistant, tasks, library, results,
     ], expand=True, scroll=ft.ScrollMode.AUTO, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
     reset()
     return ft.Container(content=panel, alignment=ft.alignment.top_left)

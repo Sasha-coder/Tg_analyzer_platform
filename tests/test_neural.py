@@ -20,7 +20,7 @@ class NeuralTests(unittest.TestCase):
         db = sqlite3.connect(self.radar.db_path)
         self.addCleanup(db.close)
         with db:
-            db.execute("CREATE TABLE messages(id INTEGER PRIMARY KEY, owner_id, chat_id, chat_name, date, text, topic)")
+            db.execute("CREATE TABLE messages(id INTEGER PRIMARY KEY, owner_id, chat_id, chat_name, date, text, topic, chat_type)")
             db.executemany("INSERT INTO messages(owner_id,chat_id,chat_name,date,text) VALUES(?,?,'Чат',?,?)", [
                 (1, 5, "2026-02-01 00:00:00", "А"),
                 (2, 5, "2026-02-01 10:00:00", "Чужое"),

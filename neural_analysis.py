@@ -45,6 +45,13 @@ MERGE_PROMPT = """Составь по-русски один связный ит�
 Для хронологии выбери до 10 самых важных событий за период, без повторов. В ids укажи только
 присланные номера событий. Если нет событий, верни пустой список."""
 
+KNOWLEDGE = """Включи в JSON поле "facts":[{"source":1,"category":"Оценивание","text":"Конкретный факт"}].
+Для справочника по предмету извлеки до 10 важных самостоятельных фактов длительного действия.
+Категории строго из списка: Оценивание, Экзамены, Задания, Материалы, Организация.
+Сохрани числа, формулы, условия допуска, требования, правила сдачи, названия материалов и контакты,
+если они есть в тексте. Укажи номер подтверждающего сообщения в source. Не превращай вопросы,
+предположения и советы в правила. Не дублируй факты, исключи отменённое. Если фактов нет, facts: []."""
+
 
 class AnalysisError(Exception):
     pass
@@ -94,7 +101,7 @@ def generate(prompt, content):
 
 
 def complete(messages):
-    data = generate(PROMPT, [row[:3] for row in messages])
+    data = generate(PROMPT + "\n" + KNOWLEDGE, [row[:3] for row in messages])
     try:
         if not isinstance(data["tasks"], list):
             raise ValueError
@@ -166,7 +173,7 @@ def dates(start, end):
 def archive(radar):
     with closing(sqlite3.connect(radar.db_path)) as db:
         return db.execute("""
-            SELECT chat_id, COALESCE(MAX(chat_name), 'Без названия'), topic, MIN(date), MAX(date)
+            SELECT chat_id, COALESCE(MAX(chat_name), 'Без названия'), topic, MIN(date), MAX(date), MAX(chat_type)
             FROM messages WHERE owner_id=? AND trim(text) <> ''
             GROUP BY chat_id, topic ORDER BY 2, topic
         """, (radar.owner_id,)).fetchall()
