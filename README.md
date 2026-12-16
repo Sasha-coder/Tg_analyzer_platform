@@ -5,6 +5,7 @@
 ## Документы проекта
 
 - **Команда № 12** — [отчёт по ДЗ № 2](REPORT.md).
+- **Команда № 12** — [отчёт по ДЗ № 3](https://docs.google.com/document/d/1phOyeCNQG1ZS8yOOptDwZkA_AkHJ7QYZNGmN2pkEYu8/edit?usp=sharing) и [материалы на Яндекс Диске](https://disk.360.yandex.ru/d/J7DfT2B47CwyiA).
 - **Индивидуальный проект Булата Усманова** — [разбор трёх интервью и изменения в TG Radar](reports/usmanov/interviews.md).
 - **Технические проверки** — [сценарии и результаты](reports/verification.md), [журнал Python](reports/checks/python.txt) и [журнал Node.js](reports/checks/node.txt).
 
