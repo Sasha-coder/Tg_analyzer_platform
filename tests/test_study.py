@@ -60,6 +60,14 @@ class StudyTests(unittest.TestCase):
         self.assertEqual(set(study.ACTIONS), {"explain", "steps"})
         self.assertTrue(all(call.kwargs["radar"] is self.radar for call in model.call_args_list))
 
+    def test_same_text_on_different_dates_keeps_both_sources(self):
+        with self.db:
+            self.db.execute("""INSERT INTO messages(owner_id,chat_id,chat_name,topic,date,text)
+                               SELECT owner_id,chat_id,chat_name,topic,'2026-02-14 08:00:00',text
+                               FROM messages WHERE id=1""")
+        rows = study.search(self.radar, "Когда упоминали экзамен?")
+        self.assertEqual([r[0][:10] for r in rows], ["2026-02-14", "2026-01-21"])
+
     def test_work_chat(self):
         with patch.object(study.ai, "generate", return_value={"summary": "В четверг", "sources": [1]}):
             db = sqlite3.connect(self.radar.db_path)

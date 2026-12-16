@@ -47,7 +47,11 @@ def task_card(page, account, issue, state, task, label, stamp, original, changed
                         ft.Text(issue, weight="bold", color=ui.TEAL)], tight=True), dropdown],
                wrap=True, alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
     ]
-    if task is None:
+    if (task is None or task.get("priority") not in ai.PRIORITIES
+            or type(task.get("minutes")) is not int or task["minutes"] <= 0
+            or not isinstance(task.get("deadline"), str) or not isinstance(task.get("explanation"), str)
+            or not isinstance(task.get("criteria"), list) or not all(isinstance(s, str) for s in task["criteria"])):
+        details.append(ui.muted("Нет полного описания. Чтобы восстановить его, повторите анализ в «Сводке»."))
         details.extend([ui.muted("Исходное сообщение · " + display_time(stamp)),
                         ft.Text(original, selectable=True), study_view.task_tools(page, account, issue, steps)])
         return ui.card(ft.Column(details, spacing=12))
@@ -151,8 +155,12 @@ def neural_view(page, account):
             radar = account.radar()
             saved = ai.saved_tasks(radar)
             plans = study.plans(radar)
+        except SessionExpired:
+            page.go("/login")
+            return
         except Exception as error:
-            ui.report_error(page, error)
+            tasks.controls = [check, state_filter, ui.error_state(ui.error_text(error), show_tasks)]
+            panel.update()
             return
         filtered = [row for row in saved if state_filter.value in ("all", row[1])
                     and (not check.only_new.value or row[0] in check.added)]
@@ -256,6 +264,9 @@ def neural_view(page, account):
                                             end.strftime("%d.%m.%Y"), selected)
             if current != generation:
                 return
+            if any(key not in names for key, _ in parts):
+                # В другой вкладке могли импортировать новые ветки после открытия экрана.
+                names.update(choices(ai.archive(radar)))
             digests, issues = [], set()
             for i, (key, rows) in enumerate(parts, 1):
                 if current != generation:

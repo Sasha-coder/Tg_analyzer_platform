@@ -136,7 +136,7 @@ def search(radar, question, previous="", *, expanded="", exclude=()):
             ranked[reply] = max(ranked[reply], scores[i] * 0.95)
     # Соседи помогают, если человек ответил без кнопки «Ответить».
     for indices in neighbors.values():
-        for newer, older in zip(indices, indices[1:]):
+        for newer, older in zip(indices, indices[1:], strict=False):
             ranked[newer] = max(ranked[newer], scores[older] * 0.65)
             ranked[older] = max(ranked[older], scores[newer] * 0.45)
 
@@ -153,7 +153,7 @@ def search(radar, question, previous="", *, expanded="", exclude=()):
         pos = lower.find(term)
         start = min(max(0, pos - size // 3), max(0, len(body) - size))
         excerpt = body[start:start + size]
-        identity = (label, excerpt)
+        identity = (stamp, label, excerpt)
         if identity in seen:
             continue
         seen.add(identity)

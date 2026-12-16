@@ -1,5 +1,4 @@
 """Поиск по архиву текущего аккаунта и инструменты «Нейронки»."""
-import json
 import re
 import sqlite3
 from contextlib import closing
@@ -72,7 +71,7 @@ def ask(radar, question, history):
                 extra = keywords(expansion) or expansion["summary"]
             # Добавляем новые совпадения, сохраняя самые релевантные реплики первого прохода.
             more = search(radar, question, previous, expanded=extra,
-                          exclude=[(label, excerpt) for _, label, excerpt, _ in rows])
+                          exclude=[(stamp, label, excerpt) for stamp, label, excerpt, _ in rows])
             if not more:
                 break
             rows = more[:45] + rows[:8]
@@ -111,7 +110,7 @@ def task_help(radar, issue, action):
     if not row:
         raise ai.AnalysisError("Задание недоступно.")
     offset = int(issue.split(".")[1].split("-")[0]) if "." in issue else 0
-    content = {"source": row[1][offset:offset+12000], "task": json.loads(row[0]) if row[0] else None}
+    content = {"source": row[1][offset:offset+12000], "task": ai.read_task(row[0])}
     result = ai.generate(RULES + "\n" + ACTIONS[action], content, radar=radar)
     if action == "steps":
         steps = result.get("steps")

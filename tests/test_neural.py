@@ -3,6 +3,7 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from threading import Event
@@ -98,6 +99,103 @@ class NeuralTests(unittest.TestCase):
         saved = ai.saved_tasks(self.radar)
         self.assertEqual(saved[0][:3], (issue, "Готово", original))
         self.assertEqual(saved[1][:3], (added[0], "К выполнению", found[1]))
+
+    def test_reordered_tasks_keep_status_and_plan(self):
+        import neural_study as study
+        rows = ai.batches(self.radar, "01.02.2026", "", (5,))[0][1]
+        report = {"source": 1, "title": "Сдать отчёт"}
+        chart = {"source": 1, "title": "Отправить график"}
+        original, = ai.save_tasks(self.radar, rows, [chart])
+        ai.save_state(self.radar, original, "Готово")
+        study.plans(self.radar)
+        study.create_plan(self.radar, original, ["Проверить оси"])
+        study.tick(self.radar, original, 0, True)
+        added, = ai.save_tasks(self.radar, rows, [report, chart], only_new=True)
+        self.assertEqual(ai.saved_tasks(self.radar)[1][:3], (added, ai.STATES[0], report))
+        revised = dict(chart, title=" ОТПРАВИТЬ  график. ")
+        self.assertEqual(ai.save_tasks(self.radar, rows, [report, revised]), [added, original])
+        self.assertEqual(ai.save_tasks(self.radar, rows, [report]), [added])
+        self.assertEqual(ai.saved_tasks(self.radar)[0][:3], (original, "Готово", revised))
+        self.assertEqual(study.plans(self.radar)[original], [("Проверить оси", True)])
+
+    def test_broken_task_does_not_block_other_cards_or_recovery(self):
+        from views.dashboard_pages.neural_view import neural_view
+        rows = ai.batches(self.radar, "01.02.2026", "", (5,))[0][1]
+        tasks = [dict(source=1, title=title, priority="Средний", explanation="Описание",
+                      minutes=15, deadline="", criteria=[]) for title in ("Отчёт", "График")]
+        first, second = ai.save_tasks(self.radar, rows, tasks)
+        ai.save_state(self.radar, first, "В работе")
+        account = SimpleNamespace(radar=lambda: self.radar)
+        panel = neural_view(None, account).content
+        tabs, cards = panel.controls[1], panel.controls[-2]
+        tabs.selected_index = 1
+        for damaged in ("{", "null", '{"title":"Отчёт"}'):
+            with closing(sqlite3.connect(self.radar.db_path)) as db, db:
+                db.execute("UPDATE neural_tasks SET details=? WHERE issue=?", (damaged, first))
+            with patch.object(panel, "update"):
+                tabs.on_change(None)
+            self.assertEqual(len(cards.controls), 5)
+            self.assertEqual(ai.save_tasks(self.radar, rows, tasks), [first, second])
+            self.assertEqual(ai.saved_tasks(self.radar)[0][:3], (first, "В работе", tasks[0]))
+
+    def test_task_check_can_retry_after_partial_failure(self):
+        from datetime import date
+        from views.dashboard_pages.task_check import TaskCheck
+        account = SimpleNamespace(radar=lambda: self.radar, user=lambda: {})
+        names = {None: "Все", (5, None): "Чат", (6, None): "Чат 2"}
+        day = date(2026, 2, 1)
+        check = TaskCheck(None, account, names, day, day, lambda: None, lambda _: None)
+        result = {"tasks": [{"source": 1, "title": "Отчёт"}]}
+        with patch.object(check, "update"), patch.object(ai, "complete", side_effect=[
+                result, ai.AnalysisError("Нет подключения"), result, result]):
+            asyncio.run(check.run(None))
+            self.assertIn("Нет подключения", check.report.value)
+            self.assertFalse(check.run_button.disabled)
+            self.assertFalse(check.progress.visible)
+            self.assertEqual(len(ai.saved_tasks(self.radar)), 1)
+            asyncio.run(check.run(None))
+        self.assertEqual(len(check.added), 1)
+        self.assertEqual(len(ai.saved_tasks(self.radar)), 2)
+
+    def test_concurrent_checks_add_once(self):
+        rows = ai.batches(self.radar, "01.02.2026", "", (5,))[0][1]
+        tasks = [dict(source=1, title=title) for title in ("Отчёт", "График")]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = [pool.submit(ai.save_tasks, self.radar, rows, group, only_new=True)
+                       for group in (tasks, tasks[::-1])]
+        self.assertEqual(sorted(len(result.result()) for result in results), [0, 2])
+        self.assertEqual({row[2]["title"] for row in ai.saved_tasks(self.radar)}, {"Отчёт", "График"})
+
+    def test_new_thread_imported_in_another_tab(self):
+        from views.dashboard_pages.neural_view import neural_view
+        account = SimpleNamespace(radar=lambda: self.radar, user=lambda: {})
+        panel = neural_view(None, account).content
+        with closing(sqlite3.connect(self.radar.db_path)) as db, db:
+            db.execute("INSERT INTO messages(owner_id,chat_id,chat_name,date,text) "
+                       "VALUES(1,8,'Новый чат','2026-02-03 02:00:00','Новость')")
+        button = panel.controls[2].content.controls[2].controls[0]
+        with patch.object(panel, "update"), patch.object(ai, "generate", side_effect=[
+                {"summary": "Первая часть", "tasks": []},
+                {"summary": "Новость", "tasks": [], "events": [{"source": 1, "text": "Новость"}]},
+                {"summary": "Итог", "ids": [1]}]):
+            asyncio.run(button.on_click(None))
+        self.assertIn("Переписок — 2", panel.controls[4].value)
+        self.assertEqual(len(panel.controls[-1].controls), 2)
+
+    def test_retry_after_database_error(self):
+        from views.dashboard_pages.neural_view import neural_view
+        account = SimpleNamespace(radar=lambda: self.radar)
+        panel = neural_view(None, account).content
+        tabs, cards = panel.controls[1], panel.controls[-2]
+        tabs.selected_index = 1
+        with patch.object(panel, "update"):
+            with self.assertLogs("views.ui", level="ERROR"), patch.object(
+                    ai, "saved_tasks", side_effect=sqlite3.OperationalError("locked")):
+                tabs.on_change(None)
+            retry = cards.controls[-1].content.controls[-1]
+            self.assertEqual(retry.text, "Повторить")
+            retry.on_click(None)
+        self.assertIn("Найдено 0", cards.controls[2].value)
 
     def test_check_stop_ignores_late_answer(self):
         from datetime import date

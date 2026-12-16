@@ -2,7 +2,7 @@
 import json
 import re
 import sqlite3
-from collections import Counter
+from collections import defaultdict, deque
 from contextlib import closing
 from datetime import datetime
 from yandex_gpt import AnalysisError, generate
@@ -184,17 +184,68 @@ def save_state(radar, issue, state):
                    (radar.owner_id, issue, state))
 
 
+def read_task(details):
+    """Повреждённая карточка остаётся доступна по исходному сообщению."""
+    if not details:
+        return None
+    try:
+        task = json.loads(details)
+    except (ValueError, TypeError, RecursionError):
+        return None
+    if isinstance(task, dict) and isinstance(task.get("title"), str) and task["title"].strip():
+        return task
+    return None
+
+
+def _title_key(task):
+    return " ".join(task["title"].casefold().split()).rstrip(".!?")
+
+
+def _match_issues(db, owner_id, prefix, group):
+    # Сначала закрепляем совпадения во всей группе. Иначе новое поручение в начале
+    # сообщения может забрать номер, статус и этапы уже известного задания.
+    by_title = defaultdict(deque)
+    existing = db.execute("""SELECT issue, details FROM neural_tasks
+                             WHERE owner_id=? AND issue GLOB ? ORDER BY length(issue), issue""",
+                          (owner_id, prefix + "[0-9]*"))
+    for issue, details in existing:
+        task = read_task(details)
+        if task:
+            by_title[_title_key(task)].append(issue)
+    matches = []
+    for task in group:
+        candidates = by_title[_title_key(task)]
+        matches.append(candidates.popleft() if candidates else None)
+    reserved = set(matches)
+    # При переформулировке сохраняем прежний порядок среди оставшихся карточек.
+    number = 1
+    for match in matches:
+        if match is None:
+            while f"{prefix}{number}" in reserved:
+                number += 1
+            match = f"{prefix}{number}"
+            number += 1
+        yield match
+
+
 def save_tasks(radar, rows, tasks, *, only_new=False):
     """По умолчанию обновляет карточки. При проверке возвращает только номера новых."""
     sources = messages_by_number(rows)
-    ordinals = Counter()
+    groups = defaultdict(list)
+    for task in tasks:
+        groups[task["source"]].append(task)
     issues = []
     with closing(sqlite3.connect(radar.db_path)) as db, db:
         init_tasks(db)
+        db.execute("BEGIN IMMEDIATE")
+        matches = {}
+        for source, group in groups.items():
+            _, _, _, ref, offset = sources[source]
+            prefix = f"TG-{ref}" + (f".{offset}" if offset else "") + "-"
+            matches[source] = _match_issues(db, radar.owner_id, prefix, group)
         for task in tasks:
-            _, _, _, ref, offset = sources[task["source"]]
-            ordinals[ref, offset] += 1
-            issue = f"TG-{ref}" + (f".{offset}" if offset else "") + f"-{ordinals[ref, offset]}"
+            ref = sources[task["source"]][3]
+            issue = next(matches[task["source"]])
             saved = db.execute("""INSERT INTO neural_tasks(owner_id, issue, message_ref, details)
                                   VALUES(?,?,?,?) ON CONFLICT(owner_id, issue)
                                   DO UPDATE SET details=excluded.details WHERE ?""",
@@ -223,5 +274,5 @@ def saved_tasks(radar):
             LEFT JOIN neural_task_states s ON s.issue=t.issue AND s.owner_id=t.owner_id
             WHERE t.owner_id=? ORDER BY m.date DESC, t.issue
         """, (STATES[0], radar.owner_id))
-        return [(issue, state, json.loads(details) if details else None, (chat, topic), stamp, text)
+        return [(issue, state if state in STATES else STATES[0], read_task(details), (chat, topic), stamp, text)
                 for issue, state, details, chat, topic, stamp, text in records]

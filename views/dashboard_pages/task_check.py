@@ -95,7 +95,8 @@ class TaskCheck(ft.Column):
                 return
             for index, (key, rows) in enumerate(parts, 1):
                 self.account.user()
-                self.report.value = f"{index} из {len(parts)} · {self.names[key]} · Добавлено — {len(self.added)}"
+                label = self.names.get(key) or key[1] or f"Чат {key[0]}"
+                self.report.value = f"{index} из {len(parts)} · {label} · Добавлено — {len(self.added)}"
                 self.update()
                 data = await asyncio.to_thread(ai.complete, rows, radar=radar, check=True)
                 if current != self.version:
