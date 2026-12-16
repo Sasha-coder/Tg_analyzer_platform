@@ -8,9 +8,9 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from uuid import UUID
 
-from database import Telegram_DB
+from core.database import Telegram_DB
 from main import RadarError
-from radar_service import RadarService
+from features.radar.radar_service import RadarService
 
 
 class ReminderTests(unittest.TestCase):
@@ -28,11 +28,11 @@ class ReminderTests(unittest.TestCase):
                  "from": "Куратор", "from_id": "user77", "text": "Сдать ДЗ 23.12.2026 и 24.12.2026 в 12:00"},
             ],
         }), encoding="utf-8")
-        clock = patch("radar_service.datetime", wraps=datetime)
+        clock = patch("features.radar.radar_service.datetime", wraps=datetime)
         self.now = clock.start().now
         self.addCleanup(clock.stop)
         self.now.return_value = datetime(2026, 12, 15, 9, 59, 45, 600000)
-        notifications = patch("radar_service.mac_notifications", spec=["schedule", "cancel"])
+        notifications = patch("features.radar.radar_service.mac_notifications", spec=["schedule", "cancel"])
         self.mac = notifications.start()
         self.addCleanup(notifications.stop)
         with closing(Telegram_DB(self.path)) as db:

@@ -1,0 +1,7 @@
+{"chats":{"list":[
+{"id":11,"name":"Маркетинг","type":"private_supergroup","messages":[
+{"id":1,"type":"message","from":"Куратор","from_id":"user1","date":"2026-09-15T10:00:00","text":"Маркетинговый анализ и исследования. Первое задание сдать до 23 сентября в 23:59."},
+{"id":2,"type":"message","from":"Куратор","from_id":"user1","date":"2026-12-16T12:00:00","text":"Встреча 22.12 в 15:00"}]},
+{"id":12,"name":"Оргкомитет","type":"private_group","messages":[{"id":1,"type":"message","from":"Организатор","from_id":"user2","date":"2026-12-16T09:30:00","text":"Важно! Сдать заявку до 24.12 в 13:00."}]},
+{"id":13,"name":"Друзья","type":"private_group","messages":[{"id":1,"type":"message","from":"Участник","from_id":"user3","date":"2026-12-16T09:30:00","text":"Встреча 23.12 в 19:00. Кто придёт?"}]}
+]}}

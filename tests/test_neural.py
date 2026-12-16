@@ -10,7 +10,7 @@ from threading import Event
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import neural_analysis as ai
+from features.ai import neural_analysis as ai
 
 
 class NeuralTests(unittest.TestCase):
@@ -101,7 +101,7 @@ class NeuralTests(unittest.TestCase):
         self.assertEqual(saved[1][:3], (added[0], "К выполнению", found[1]))
 
     def test_reordered_tasks_keep_status_and_plan(self):
-        import neural_study as study
+        from features.ai import neural_study as study
         rows = ai.batches(self.radar, "01.02.2026", "", (5,))[0][1]
         report = {"source": 1, "title": "Сдать отчёт"}
         chart = {"source": 1, "title": "Отправить график"}
@@ -119,7 +119,7 @@ class NeuralTests(unittest.TestCase):
         self.assertEqual(study.plans(self.radar)[original], [("Проверить оси", True)])
 
     def test_summary_opens_first_and_tabs_show_matching_content(self):
-        from views.dashboard_pages.neural_view import neural_view
+        from features.ai.neural_view import neural_view
         panel = neural_view(None, SimpleNamespace(radar=lambda: self.radar)).content
         _, tabs, filters, _, status, assistant, tasks, results = panel.controls
         self.assertEqual([tab.text for tab in tabs.tabs], ["Сводка", "Ассистент", "Все задания"])
@@ -135,7 +135,7 @@ class NeuralTests(unittest.TestCase):
                 self.assertEqual(tasks.visible, index == 2)
 
     def test_broken_task_does_not_block_other_cards_or_recovery(self):
-        from views.dashboard_pages.neural_view import neural_view
+        from features.ai.neural_view import neural_view
         rows = ai.batches(self.radar, "01.02.2026", "", (5,))[0][1]
         tasks = [dict(source=1, title=title, priority="Средний", explanation="Описание",
                       minutes=15, deadline="", criteria=[]) for title in ("Отчёт", "График")]
@@ -156,7 +156,7 @@ class NeuralTests(unittest.TestCase):
 
     def test_task_check_can_retry_after_partial_failure(self):
         from datetime import date
-        from views.dashboard_pages.task_check import TaskCheck
+        from features.ai.task_check import TaskCheck
         account = SimpleNamespace(radar=lambda: self.radar, user=lambda: {})
         names = {None: "Все", (5, None): "Чат", (6, None): "Чат 2"}
         day = date(2026, 2, 1)
@@ -183,7 +183,7 @@ class NeuralTests(unittest.TestCase):
         self.assertEqual({row[2]["title"] for row in ai.saved_tasks(self.radar)}, {"Отчёт", "График"})
 
     def test_new_thread_imported_in_another_tab(self):
-        from views.dashboard_pages.neural_view import neural_view
+        from features.ai.neural_view import neural_view
         account = SimpleNamespace(radar=lambda: self.radar, user=lambda: {})
         panel = neural_view(None, account).content
         with closing(sqlite3.connect(self.radar.db_path)) as db, db:
@@ -199,13 +199,13 @@ class NeuralTests(unittest.TestCase):
         self.assertEqual(len(panel.controls[-1].controls), 2)
 
     def test_retry_after_database_error(self):
-        from views.dashboard_pages.neural_view import neural_view
+        from features.ai.neural_view import neural_view
         account = SimpleNamespace(radar=lambda: self.radar)
         panel = neural_view(None, account).content
         tabs, cards = panel.controls[1], panel.controls[-2]
         tabs.selected_index = 2
         with patch.object(panel, "update"):
-            with self.assertLogs("views.ui", level="ERROR"), patch.object(
+            with self.assertLogs("shell.ui", level="ERROR"), patch.object(
                     ai, "saved_tasks", side_effect=sqlite3.OperationalError("locked")):
                 tabs.on_change(None)
             retry = cards.controls[-1].content.controls[-1]
@@ -215,7 +215,7 @@ class NeuralTests(unittest.TestCase):
 
     def test_check_stop_ignores_late_answer(self):
         from datetime import date
-        from views.dashboard_pages.task_check import TaskCheck
+        from features.ai.task_check import TaskCheck
         account = SimpleNamespace(radar=lambda: self.radar, user=lambda: {})
         names = {None: "Все", (5, None): "Чат", (6, None): "Чат 2"}
         check = TaskCheck(None, account, names, date(2026, 2, 1), date(2026, 2, 3), lambda: None, lambda _: None)
@@ -258,7 +258,7 @@ class NeuralTests(unittest.TestCase):
             ("2026-02-01 14:15:00", (6, None), "Б")])
 
     def test_late_response_cannot_replace_new_period(self):
-        from views.dashboard_pages.neural_view import neural_view
+        from features.ai.neural_view import neural_view
         account = SimpleNamespace(radar=lambda: self.radar, user=lambda: {})
         panel = neural_view(None, account).content
         filters = panel.controls[2].content.controls
@@ -299,7 +299,7 @@ class NeuralTests(unittest.TestCase):
                 ai.batches(self.radar, start, end)
 
     def test_merge_failure_keeps_partial_results(self):
-        from views.dashboard_pages.neural_view import neural_view
+        from features.ai.neural_view import neural_view
         account = SimpleNamespace(radar=lambda: self.radar, user=lambda: {})
         panel = neural_view(None, account).content
         filters = panel.controls[2].content.controls
@@ -317,8 +317,8 @@ class NeuralTests(unittest.TestCase):
         self.assertEqual(generate.call_count, 3)
         self.assertTrue(all(call.kwargs["radar"] is self.radar for call in generate.call_args_list))
 
-    @patch("yandex_gpt.credentials", return_value=("test-key", "test-folder"))
-    @patch("yandex_gpt.requests.post")
+    @patch("features.ai.yandex_gpt.credentials", return_value=("test-key", "test-folder"))
+    @patch("features.ai.yandex_gpt.requests.post")
     def test_api_validation(self, post, credentials):
         response = post.return_value
         response.status_code = 200

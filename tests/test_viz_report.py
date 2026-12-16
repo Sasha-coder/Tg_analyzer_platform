@@ -11,11 +11,11 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import config
-import telegram_report
-from database import Telegram_DB
-from radar_service import RadarService
-from telegram_report import TelegramError
+from core import config
+from features.insights import telegram_report
+from core.database import Telegram_DB
+from features.radar.radar_service import RadarService
+from features.insights.telegram_report import TelegramError
 
 
 def export(path: Path):
@@ -80,7 +80,7 @@ class VizReportTests(unittest.TestCase):
         self.assertTrue(stats["charts"]["senders"])
 
     def test_slow_load_cannot_overwrite_new_period(self):
-        from views.dashboard_pages.viz_view import VizView
+        from features.insights.viz_view import VizView
         account = SimpleNamespace(radar=lambda: self.service)
         view = VizView(SimpleNamespace(theme_mode=None), account)
         view.active = True
@@ -179,7 +179,7 @@ class ApiTests(unittest.TestCase):
         patcher = patch.object(config, "TELEGRAM_BOT_TOKEN", "123:SECRET")
         patcher.start()
         self.addCleanup(patcher.stop)
-        sleep = patch("telegram_report.time.sleep")
+        sleep = patch("features.insights.telegram_report.time.sleep")
         self.sleep = sleep.start()
         self.addCleanup(sleep.stop)
 

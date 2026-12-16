@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import requests
 
-import yandex_gpt as gpt
+from features.ai import yandex_gpt as gpt
 
 
 class YandexGPTTests(unittest.TestCase):

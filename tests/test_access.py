@@ -8,12 +8,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-import config
+from core import config
 import init_db
-from app_db import Users
-from database import Telegram_DB
+from core.app_db import Users
+from core.database import Telegram_DB
 from main import RadarError
-from radar_service import RadarService
+from features.radar.radar_service import RadarService
 
 
 class AccessTests(unittest.TestCase):
