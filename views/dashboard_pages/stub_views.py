@@ -23,14 +23,9 @@ class StubView(ft.Column):
         ]
 
 
-def neural_view(page=None, account=None):
-    return StubView(
-        "Нейронка", "auto_awesome",
-        "Находит среди сообщений и вложений задания и помогает с ними разобраться.",
-        ["определить, что вложение — это задание, а не мем (по описанию и картинке)",
-         "распознать файл в текст (OCR) и отправить в локальную или облачную модель",
-         "оценить примерное время выполнения задания и сохранить его в базу данных",
-         "показать, какие задания из чата модель может решить"])
+def neural_view(page, account):
+    from views.dashboard_pages.neural_view import neural_view as build_view
+    return build_view(page, account)
 
 
 def parser_view(page=None, account=None):
