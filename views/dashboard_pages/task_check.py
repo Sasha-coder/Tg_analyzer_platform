@@ -33,7 +33,7 @@ class TaskCheck(ft.Column):
             self.chat, ft.Row([self.dates, ft.TextButton("Весь период", on_click=lambda e: self.set_period(first, last))],
                               wrap=True),
         ], horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
-        self.run_button = ft.FilledButton("Проверить полноту", icon="fact_check", on_click=self.run,
+        self.run_button = ft.FilledButton("Обновить", icon="fact_check", on_click=self.run,
                                           tooltip="Найти пропущенные задания и добавить их в список")
         self.cancel = ft.TextButton("Остановить", icon="stop", on_click=self.stop, visible=False)
         self.progress = ft.ProgressBar(visible=False, color=ui.TEAL)

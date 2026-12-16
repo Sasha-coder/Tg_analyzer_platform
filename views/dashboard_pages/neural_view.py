@@ -168,7 +168,7 @@ def neural_view(page, account):
             cards.append(ft.TextButton("Показать ещё", on_click=more))
         if not filtered and not check.progress.visible:
             cards.append(ui.hint("Заданий с таким статусом пока нет." if saved else
-                                 "Нажмите «Проверить полноту» или запустите анализ на вкладке «Сводка»."))
+                                 "Нажмите «Обновить» или запустите анализ на вкладке «Сводка»."))
         tasks.controls = [check, state_filter, *cards]
         panel.update()
 
