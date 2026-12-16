@@ -437,6 +437,47 @@ class Telegram_DB:
         ''', (self.owner_id,))
         return self.cursor.fetchall()
 
+    def get_places_since(self, min_score: int, date_from: str, limit: int = config.TOP_LIMIT):
+        """
+        Самые активные темы/чаты с даты date_from (ГГГГ-ММ-ДД): (место, всего, важных)
+        """
+        self.cursor.execute(f'''
+            SELECT {PLACE_SQL} AS place, COUNT(*) AS total, {IMPORTANT_SQL}
+            FROM messages
+            WHERE owner_id = ? AND {DAY_SQL} >= ?
+            GROUP BY place
+            ORDER BY total DESC
+            LIMIT ?;
+        ''', (min_score, self.owner_id, date_from, limit))
+        return self.cursor.fetchall()
+
+    def get_senders_since(self, min_score: int, date_from: str, limit: int = config.TOP_LIMIT):
+        """
+        Самые активные участники с даты date_from: (имя, id, сообщений, важных, админ ли)
+        """
+        self.cursor.execute(f'''
+            SELECT sender, sender_id, COUNT(*) AS total, SUM(score >= ?), MAX(is_admin)
+            FROM messages
+            WHERE owner_id = ? AND is_mine = 0 AND {DAY_SQL} >= ?
+            GROUP BY sender_id
+            ORDER BY total DESC
+            LIMIT ?;
+        ''', (min_score, self.owner_id, date_from, limit))
+        return self.cursor.fetchall()
+
+    def get_hours_since(self, date_from: str):
+        """
+        Сообщений по часам суток с даты date_from: (час, количество)
+        """
+        self.cursor.execute(f'''
+            SELECT CAST(substr(date, 12, 2) AS INTEGER) AS hour, COUNT(*)
+            FROM messages
+            WHERE owner_id = ? AND {DAY_SQL} >= ?
+            GROUP BY hour
+            ORDER BY hour;
+        ''', (self.owner_id, date_from))
+        return self.cursor.fetchall()
+
     def close(self):
         """
         Закрытие соединения
