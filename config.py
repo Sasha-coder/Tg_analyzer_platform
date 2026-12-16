@@ -164,3 +164,17 @@ NAME_WIDTH = 20
 Верхняя граница периода в «Важном» (дней): защита от слишком больших значений
 """
 MAX_IMPORTANT_DAYS = 3650
+
+
+"""
+Интеграция с Telegram: отправка дайджеста «Визуализации» в чат через Bot API.
+Токен и id чата НЕ пишем в код: они берутся из переменных окружения (см. README).
+  TG_BOT_TOKEN      — токен бота от @BotFather
+  TG_REPORT_CHAT_ID — id чата, куда бот пишет (число; для группы начинается с -100)
+"""
+import os
+
+TELEGRAM_BOT_TOKEN = os.getenv("TG_BOT_TOKEN", "")
+TELEGRAM_CHAT_ID = os.getenv("TG_REPORT_CHAT_ID", "")
+REPORT_LOG_DIR = "logs"
+VIZ_PERIODS = (7, 14, 30)
