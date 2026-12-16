@@ -28,7 +28,7 @@ class YandexGPTTests(unittest.TestCase):
             db.execute("INSERT INTO users VALUES(1),(2)")
         self.pair = ("personal-secret-value-for-testing", "folder-one")
         self.server = ("server-secret-value-for-testing", "folder-two")
-        gpt.SETTINGS.write_text(json.dumps(dict(zip(["api_key", "folder_id"], self.server))))
+        gpt.SETTINGS.write_text(json.dumps(dict(zip(["api_key", "folder_id"], self.server, strict=True))))
         self.post = self.enterContext(patch.object(gpt.requests, "post"))
         self.response = self.post.return_value
         self.response.status_code = 200
