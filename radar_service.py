@@ -1,13 +1,12 @@
 import base64
 import contextlib
-import io
 from datetime import datetime, timedelta
 from uuid import uuid4
 
-from matplotlib.figure import Figure
-
 import config
 import mac_notifications
+import telegram_report
+import viz_charts
 from main import RadarError, TG_Radar
 
 
@@ -231,68 +230,70 @@ class RadarService:
             return True
 
     # ---------- визуализация ----------
-    def stats(self, dark: bool = False) -> dict | None:
+    def stats(self, dark: bool = False, days: int = None) -> dict | None:
         """
-        Четыре графика из команды stats (в виде PNG в base64 для ft.Image) + сравнение последнего дня со средним
+        Данные вкладки «Визуализация» за последние days дней (по умолчанию config.STATS_DAYS):
+        PNG всех графиков в base64, ключевые цифры (kpi) и сравнение последнего дня со средним
         """
+        days = days or config.STATS_DAYS
+        min_score = config.IMPORTANT_SCORE
         with self.radar() as radar:
             last = radar.db.get_last_date()
             if last is None:
                 return None
-            min_score = config.IMPORTANT_SCORE
-            by_day = radar.db.get_activity_by_day(min_score, last, config.STATS_DAYS)
-            places = radar.db.get_top_places(min_score)[::-1]
-            senders = radar.db.get_senders(min_score, limit=config.TOP_LIMIT)[::-1]
-            by_hour = dict(radar.db.get_activity_by_hour())
+            date_from = (datetime.strptime(last, config.DAY_FORMAT) - timedelta(days=days - 1)).strftime(
+                config.DAY_FORMAT)
+            by_day = radar.db.get_activity_by_day(min_score, last, days)
+            places = radar.db.get_places_since(min_score, date_from)
+            senders = radar.db.get_senders_since(min_score, date_from)
+            by_hour = dict(radar.db.get_hours_since(date_from))
             short = radar.short
 
-        fig = Figure(figsize=(14, 9), dpi=100)
-        ax1, ax2, ax3, ax4 = fig.subplots(2, 2).flatten()
-        if dark:
-            fig.patch.set_facecolor("#1A222E")
-            for ax in (ax1, ax2, ax3, ax4):
-                ax.set_facecolor("#1A222E")
-                ax.tick_params(colors="#C9D3E3")
-                ax.title.set_color("#E6EAF2")
-                for spine in ax.spines.values():
-                    spine.set_color("#44546C")
-        days = [row[0][5:] for row in by_day]
-        ax1.plot(days, [row[1] for row in by_day], marker="o", label="все")
-        ax1.plot(days, [row[2] or 0 for row in by_day], marker="o", color="crimson", label="важные")
-        ax1.set_title(f"Сообщения по дням ({config.STATS_DAYS} дн.)")
-        ax1.tick_params(axis="x", rotation=70, labelsize=8)
-        ax1.legend()
-
-        names = [short(row[0], config.PLACE_WIDTH) for row in places]
-        ax2.barh(names, [row[1] for row in places], label="все")
-        ax2.barh(names, [row[2] or 0 for row in places], color="crimson", label="важные")
-        ax2.set_title("Темы и чаты")
-        ax2.legend()
-
-        names = [short(row[0], config.NAME_WIDTH) for row in senders]
-        ax3.barh(names, [row[2] for row in senders], label="все")
-        ax3.barh(names, [row[3] or 0 for row in senders], color="crimson", label="важные")
-        ax3.set_title("Самые активные участники")
-        ax3.legend()
-
-        ax4.bar(range(24), [by_hour.get(hour, 0) for hour in range(24)])
-        ax4.set_xticks(range(24))
-        ax4.set_title("Активность по часам")
-        if dark:
-            for ax in (ax1, ax2, ax3):
-                legend = ax.get_legend()
-                legend.get_frame().set_facecolor("#1A222E")
-                legend.get_frame().set_edgecolor("#44546C")
-                for label in legend.get_texts():
-                    label.set_color("#E6EAF2")
-        fig.tight_layout()
-        buffer = io.BytesIO()
-        fig.savefig(buffer, format="png", facecolor=fig.get_facecolor())
-
+        images = viz_charts.render(by_day, places[::-1], senders[::-1], by_hour, days, dark)
         counts = [row[1] for row in by_day]
         benchmark = None
         if len(counts) >= 2:
             average = sum(counts[:-1]) / len(counts[:-1])
             benchmark = {"day": by_day[-1][0], "count": counts[-1], "average": round(average, 1),
                          "diff": round(counts[-1] - average)}
-        return {"png": base64.b64encode(buffer.getvalue()).decode("ascii"), "benchmark": benchmark}
+        return {
+            "png": base64.b64encode(images["all"]).decode("ascii"),
+            "charts": {name: base64.b64encode(data).decode("ascii") for name, data in images.items()
+                       if name != "all"},
+            "kpi": viz_charts.kpi(by_day, places, senders, by_hour, short),
+            "benchmark": benchmark, "days": days, "last": last,
+        }
+
+    @staticmethod
+    def report_caption(stats: dict) -> str:
+        kpi = stats["kpi"]
+
+        def dm(day: str) -> str:  # ГГГГ-ММ-ДД -> ДД.ММ
+            return f"{day[8:10]}.{day[5:7]}"
+
+        lines = [f"TG Radar · дайджест за {stats['days']} дн. (по {dm(stats['last'])}.{stats['last'][:4]})",
+                 f"Сообщений: {kpi['total']}, важных: {kpi['important']} ({kpi['important_pct']}%)"]
+        if kpi["peak_day"]:
+            lines.append(f"Пик: {dm(kpi['peak_day']['day'])} — {kpi['peak_day']['count']} сообщений")
+        if kpi["top_place"]:
+            lines.append(f"Главный чат: {kpi['top_place']['name']} ({kpi['top_place']['count']})")
+        if kpi["top_sender"]:
+            lines.append(f"Самый активный: {kpi['top_sender']['name']} ({kpi['top_sender']['count']})")
+        if kpi["peak_hour"]:
+            lines.append(f"Пик по часам: {kpi['peak_hour']['hour']:02d}:00")
+        return "\n".join(lines)
+
+    def send_report(self, days: int = None, sender=None) -> dict:
+        """
+        Интеграция с Telegram: график + подпись уходят в чат. Один отчёт (аккаунт + последний день + период)
+        отправляется один раз, повторный вызов вернёт status = duplicate. См. telegram_report.deliver
+        """
+        stats = self.stats(dark=False, days=days)
+        if stats is None:
+            raise RadarError("Нет данных для отчёта. Сначала загрузите экспорт в профиле.")
+        key = f"{stats['last']}:{stats['days']}d"
+        return telegram_report.deliver(self.db_path, self.owner_id, key, base64.b64decode(stats["png"]),
+                                       self.report_caption(stats), sender)
+
+    def report_history(self, limit: int = 5) -> list[dict]:
+        return telegram_report.history(self.db_path, self.owner_id, limit)
