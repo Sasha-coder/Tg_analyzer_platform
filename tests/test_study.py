@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import neural_study as study
+from features.ai import neural_study as study
 
 
 class StudyTests(unittest.TestCase):

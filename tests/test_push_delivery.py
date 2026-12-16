@@ -14,10 +14,10 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from py_vapid import Vapid
 import requests
 
-from app_db import Users
-import config
-from database import Telegram_DB
-import push_delivery as push
+from core.app_db import Users
+from core import config
+from core.database import Telegram_DB
+from features.alerts import push_delivery as push
 
 
 def encode(data):

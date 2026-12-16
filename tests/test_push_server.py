@@ -13,12 +13,12 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from fastapi.testclient import TestClient
 import requests
 
-import context
-from app_db import Users
+from core import context
+from core.app_db import Users
 from main import RadarError
-from phone_pairing import PhonePairing, SITE
-import push_delivery
-import push_server
+from features.alerts.phone_pairing import PhonePairing, SITE
+from features.alerts import push_delivery
+from features.alerts import push_server
 
 if __package__:
     from .test_push_delivery import encode, response, subscription
@@ -110,7 +110,7 @@ class DeviceTests(unittest.TestCase):
         code = self.link.issue(self.account)
         new = self.link.issue(self.account)
         self.assertEqual(self.pair(code), 403)
-        with patch("push_server.monotonic", return_value=self.link.codes[new][1]):
+        with patch("features.alerts.push_server.monotonic", return_value=self.link.codes[new][1]):
             self.assertEqual(self.pair(new), 403)
         code = self.link.issue(self.account)
         context.users.revoke_session(self.account.token)
@@ -126,7 +126,7 @@ class DeviceTests(unittest.TestCase):
             self.assertEqual(self.pair("0000000000"), 403)
         self.assertEqual(self.pair("0000000000"), 429)
 
-    @patch("push_delivery.confirm_phone", return_value=True)
+    @patch("features.alerts.push_delivery.confirm_phone", return_value=True)
     @patch("requests.post")
     def test_phone_pair_from_localhost_once(self, post, confirm):
         link = push_server.DeviceLink("http://127.0.0.1:8550", self.path, self.key)
@@ -158,7 +158,7 @@ class DeviceTests(unittest.TestCase):
             self.assertNotIn(pair.code, str(request))
             self.assertNotIn(self.account.token, str(request))
 
-    @patch("push_delivery.webpush", return_value=response(201))
+    @patch("features.alerts.push_delivery.webpush", return_value=response(201))
     @patch("requests.post")
     def test_android_confirmation_then_due_reminder(self, post, send):
         pair = PhonePairing(self.link, self.account)
@@ -168,7 +168,7 @@ class DeviceTests(unittest.TestCase):
         self.assertTrue(pair.poll())
         self.assertEqual(json.loads(send.call_args.kwargs["data"]), {"kind": "test"})
         when = self.account.radar().set_reminder(4, "quick", push=True)
-        with patch("push_delivery.datetime", wraps=datetime) as clock:
+        with patch("features.alerts.push_delivery.datetime", wraps=datetime) as clock:
             clock.now.return_value = datetime.fromisoformat(when)
             for _ in range(2):
                 push_delivery.dispatch_due(self.path, str(self.key), self.link.subject)
@@ -183,7 +183,7 @@ class DeviceTests(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             old.poll()
         old.close()
-        with patch("phone_pairing.monotonic", return_value=fresh.expires):
+        with patch("features.alerts.phone_pairing.monotonic", return_value=fresh.expires):
             with self.assertRaises(TimeoutError):
                 fresh.poll()
         fresh.close()
@@ -202,7 +202,7 @@ class DeviceTests(unittest.TestCase):
         with self.assertRaises(context.SessionExpired):
             PhonePairing(self.link, self.account)
 
-    @patch("push_delivery.confirm_phone")
+    @patch("features.alerts.push_delivery.confirm_phone")
     @patch("requests.post")
     def test_phone_rejects_bad_box_or_endpoint_and_redirect(self, post, confirm):
         pair = PhonePairing(self.link, self.account)

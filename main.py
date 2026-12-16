@@ -11,10 +11,10 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-import config
-from database import CLI_OWNER, Telegram_DB
-from filters import Message_Filters
-from tg_import import NotTelegramExport, Telegram_Export_Parser
+from features.settings.preferences import config
+from core.database import CLI_OWNER, Telegram_DB
+from features.radar.filters import Message_Filters
+from features.radar.tg_import import NotTelegramExport, Telegram_Export_Parser
 
 
 class RadarError(Exception):
@@ -135,6 +135,8 @@ class TG_Radar:
         except (KeyError, TypeError, AttributeError, ValueError, RecursionError) as e:
             raise RadarError("Структура файла не соответствует экспорту Telegram Desktop.") from e
         if not any(records for _, _, records, _ in chats):
+            if parser.kind == "full" and (config.WATCH_CHATS or not config.WATCH_ALL_PERSONAL):
+                raise RadarError("Нет подходящих чатов. Проверьте фильтры импорта и типы чатов в настройках.")
             if parser.kind == "full":
                 raise RadarError("В полном экспорте нет чатов с сообщениями. При экспорте отметьте "
                                  "«Личные чаты» и/или «Группы» и формат «Машиночитаемый JSON».")
@@ -143,7 +145,7 @@ class TG_Radar:
             lines.append(f"Полный экспорт аккаунта: чатов для анализа {len(chats)}, "
                          f"пропущено {len(parser.skipped)} (Избранное, боты, чаты без сообщений).")
         if parser.my_id is None:
-            lines.append("! MY_USER_ID в config.py не задан: определение ответов ограничено.")
+            lines.append("Telegram ID не задан в настройках: определение ответов ограничено.")
 
         try:
             with self.db.transaction():
@@ -156,6 +158,8 @@ class TG_Radar:
         except (ValueError, OverflowError, sqlite3.IntegrityError, sqlite3.InterfaceError,
                 sqlite3.ProgrammingError, sqlite3.DataError) as e:
             raise RadarError("В экспорте есть некорректные данные. Импорт отменён. Попробуйте новый экспорт.") from e
+        if not scored:
+            lines.append("Все сообщения уже были в архиве. Дубликатов не добавлено.")
         lines.append(f"Оценено новых сообщений: {scored}")
         return "\n".join(lines)
 
@@ -361,7 +365,9 @@ class TG_Radar:
         Перечитать config.py и пересчитать оценки всех сообщений — без перезапуска программы
         """
         try:
-            importlib.reload(config)
+            if self.db.owner_id == CLI_OWNER:
+                from core import config as defaults
+                importlib.reload(defaults)
         except (SyntaxError, NameError) as e:
             raise RadarError("Не удалось перечитать config.py. Проверьте настройки и повторите пересчёт.") from e
         with self.db.transaction():

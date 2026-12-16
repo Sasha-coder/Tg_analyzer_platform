@@ -21,3 +21,7 @@ yandex.json
 *.db-shm
 *.db-wal
 *.db-journal
+.venv/
+.ruff_cache/
+.pytest_cache/
+.DS_Store

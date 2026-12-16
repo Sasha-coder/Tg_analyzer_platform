@@ -4,10 +4,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-import config
-from database import Telegram_DB
+from core import config
+from core.database import Telegram_DB
 from main import RadarError, TG_Radar
-from tg_import import Telegram_Export_Parser
+from features.radar.tg_import import Telegram_Export_Parser
 
 
 def message(message_id, date, sender, sender_id, text):

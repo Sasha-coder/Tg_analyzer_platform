@@ -5,3 +5,7 @@ pywebpush==2.5.0
 qrcode==8.2
 requests>=2.32
 cryptography>=43
+regex>=2024.11.6
+icalendar>=6,<8
+httpx>=0.27,<0.29
+uvicorn[standard]>=0.30,<1

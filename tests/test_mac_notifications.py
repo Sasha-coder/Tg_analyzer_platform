@@ -7,7 +7,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-import mac_notifications as mac
+from features.alerts import mac_notifications as mac
 from main import RadarError
 
 

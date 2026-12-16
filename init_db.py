@@ -1,9 +1,9 @@
 import argparse
 import sqlite3
 
-import config
-from app_db import Users
-from database import CLI_OWNER, Telegram_DB
+from core import config
+from core.app_db import Users
+from core.database import CLI_OWNER, Telegram_DB
 
 
 YES_ANSWERS = ("y", "yes", "д", "да")

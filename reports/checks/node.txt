@@ -1,0 +1,35 @@
+✔ slot hides the verifier, delivers once, and cannot be overwritten (53.843336ms)
+✔ five-minute expiry applies to all operations and cleanup leaves other settings intact (12.375955ms)
+✔ rejects malformed, oversized and cross-origin requests before writing (6.89447ms)
+✔ bounded slots reject overload and free space after consumption (192.344141ms)
+▶ Device pairing page
+  ✔ small (323.683638ms)
+  ✔ iphone (165.227557ms)
+  ✔ ios-installed (290.452255ms)
+  ✔ existing (269.025455ms)
+  ✔ invalid (301.607402ms)
+  ✔ denied (150.018522ms)
+  ✔ unsupported (118.810413ms)
+  ✔ desktop (347.734766ms)
+  ✔ Laptop to phone / iphone (127.5151ms)
+  ✔ Laptop to phone / ios-installed (248.552316ms)
+  ✔ Laptop to phone / android (280.773825ms)
+  ✔ Laptop to phone / expired (228.880116ms)
+✔ Device pairing page (3475.356884ms)
+✔ Push and click: valid deadline (8.333311ms)
+✔ Push and click: malformed revision (1.876932ms)
+✔ Push and click: URL in place of id (1.627936ms)
+✔ Push and click: negative id (1.898242ms)
+✔ Push and click: invalid JSON (2.007475ms)
+✔ Push and click: empty push (2.049765ms)
+✔ Phone notification: test (2.171343ms)
+✔ Phone notification: reminder (1.848655ms)
+✔ Phone notification: reminder fallback (2.3506ms)
+ℹ tests 26
+ℹ suites 0
+ℹ pass 26
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 3625.893992
