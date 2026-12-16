@@ -118,6 +118,22 @@ class NeuralTests(unittest.TestCase):
         self.assertEqual(ai.saved_tasks(self.radar)[0][:3], (original, "Готово", revised))
         self.assertEqual(study.plans(self.radar)[original], [("Проверить оси", True)])
 
+    def test_summary_opens_first_and_tabs_show_matching_content(self):
+        from views.dashboard_pages.neural_view import neural_view
+        panel = neural_view(None, SimpleNamespace(radar=lambda: self.radar)).content
+        _, tabs, filters, _, status, assistant, tasks, results = panel.controls
+        self.assertEqual([tab.text for tab in tabs.tabs], ["Сводка", "Ассистент", "Все задания"])
+        self.assertEqual(tabs.selected_index, 0)
+        with patch.object(panel, "update"):
+            for index in (0, 1, 2, 0):
+                if index != tabs.selected_index:
+                    tabs.selected_index = index
+                    tabs.on_change(None)
+                for control in (filters, status, results):
+                    self.assertEqual(control.visible, index == 0)
+                self.assertEqual(assistant.visible, index == 1)
+                self.assertEqual(tasks.visible, index == 2)
+
     def test_broken_task_does_not_block_other_cards_or_recovery(self):
         from views.dashboard_pages.neural_view import neural_view
         rows = ai.batches(self.radar, "01.02.2026", "", (5,))[0][1]
@@ -128,7 +144,7 @@ class NeuralTests(unittest.TestCase):
         account = SimpleNamespace(radar=lambda: self.radar)
         panel = neural_view(None, account).content
         tabs, cards = panel.controls[1], panel.controls[-2]
-        tabs.selected_index = 1
+        tabs.selected_index = 2
         for damaged in ("{", "null", '{"title":"Отчёт"}'):
             with closing(sqlite3.connect(self.radar.db_path)) as db, db:
                 db.execute("UPDATE neural_tasks SET details=? WHERE issue=?", (damaged, first))
@@ -187,7 +203,7 @@ class NeuralTests(unittest.TestCase):
         account = SimpleNamespace(radar=lambda: self.radar)
         panel = neural_view(None, account).content
         tabs, cards = panel.controls[1], panel.controls[-2]
-        tabs.selected_index = 1
+        tabs.selected_index = 2
         with patch.object(panel, "update"):
             with self.assertLogs("views.ui", level="ERROR"), patch.object(
                     ai, "saved_tasks", side_effect=sqlite3.OperationalError("locked")):

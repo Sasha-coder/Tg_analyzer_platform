@@ -186,11 +186,12 @@ def neural_view(page, account):
         show_tasks()
 
     assistant = study_view.assistant(page, account)
+    assistant.visible = False
 
     def switch_tab(e):
-        assistant.visible = tabs.selected_index == 0
-        tasks.visible = tabs.selected_index == 1
-        filter_card.visible = results.visible = status.visible = tabs.selected_index == 2
+        filter_card.visible = results.visible = status.visible = tabs.selected_index == 0
+        assistant.visible = tabs.selected_index == 1
+        tasks.visible = tabs.selected_index == 2
         if tasks.visible:
             show_tasks()
         else:
@@ -200,8 +201,8 @@ def neural_view(page, account):
         label="Статус", value="all", dense=True, width=220, on_change=show_tasks,
         options=[ft.dropdown.Option("all", "Все статусы"), *[ft.dropdown.Option(s) for s in ai.STATES]])
     tabs = ft.Tabs(selected_index=0, height=46, scrollable=True, on_change=switch_tab,
-                   tabs=[ft.Tab(text="Ассистент"), ft.Tab(text="Все задания"),
-                         ft.Tab(text="Сводка")])
+                   tabs=[ft.Tab(text="Сводка"), ft.Tab(text="Ассистент"),
+                         ft.Tab(text="Все задания")])
 
     def checking(active):
         analyze_button.disabled = active
@@ -341,7 +342,6 @@ def neural_view(page, account):
         ft.Row([analyze_button, cancel], wrap=True),
     ], spacing=12, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
     filter_card = ui.card(filters)
-    filter_card.visible = status.visible = results.visible = False
     panel = Panel([
         ui.title("Нейронка"),
         tabs, filter_card, progress, status, assistant, tasks, results,
