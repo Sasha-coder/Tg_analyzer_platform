@@ -1,8 +1,11 @@
+import asyncio
 import json
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -17,7 +20,7 @@ class NeuralTests(unittest.TestCase):
         db = sqlite3.connect(self.radar.db_path)
         self.addCleanup(db.close)
         with db:
-            db.execute("CREATE TABLE messages(id INTEGER PRIMARY KEY, owner_id, chat_id, chat_name, date, text)")
+            db.execute("CREATE TABLE messages(id INTEGER PRIMARY KEY, owner_id, chat_id, chat_name, date, text, topic)")
             db.executemany("INSERT INTO messages(owner_id,chat_id,chat_name,date,text) VALUES(?,?,'Чат',?,?)", [
                 (1, 5, "2026-02-01 00:00:00", "А"),
                 (2, 5, "2026-02-01 10:00:00", "Чужое"),
@@ -30,13 +33,69 @@ class NeuralTests(unittest.TestCase):
     def test_owner_single_date_and_same_name(self):
         self.assertEqual(len(ai.archive(self.radar)), 2)
         parts = ai.batches(self.radar, "01.02.2026", "")
-        self.assertEqual([(k, [r[2] for r in rows]) for k, rows in parts], [(5, ["А"]), (6, ["Б"])])
+        self.assertEqual([(k, [r[2] for r in rows]) for k, rows in parts],
+                         [((5, None), ["А"]), ((6, None), ["Б"])])
 
     def test_inclusive_range_and_chunks(self):
-        parts = ai.batches(self.radar, "01.02.2026", "02.02.2026", "5", limit=20)
+        parts = ai.batches(self.radar, "01.02.2026", "02.02.2026", (5, None), limit=20)
         self.assertEqual([rows[0][2] for _, rows in parts], ["А", "В"])
-        with patch.object(ai, "MAX_CALLS", 1), self.assertRaises(ai.AnalysisError):
-            ai.batches(self.radar, "01.02.2026", "")
+
+    def test_separate_topics_and_repeat_period(self):
+        with closing(sqlite3.connect(self.radar.db_path)) as db, db:
+            db.execute("UPDATE messages SET topic='Общая' WHERE chat_id=5")
+            db.execute("UPDATE messages SET topic='Практика' WHERE text='В'")
+        parts = ai.batches(self.radar, "01.02.2026", "03.02.2026", (5,))
+        self.assertEqual({k: [r[2] for r in rows] for k, rows in parts},
+                         {(5, "Общая"): ["А", "Г"], (5, "Практика"): ["В"]})
+        for day, expected in [("01", "А"), ("03", "Г")]:
+            rows = ai.batches(self.radar, day + ".02.2026", "", (5, "Общая"))[0][1]
+            self.assertEqual([r[2] for r in rows], [expected])
+        with self.assertRaises(ai.AnalysisError):
+            ai.batches(self.radar, "02.02.2026", "", (5, "Общая"))
+
+    def test_states_are_private_and_persistent(self):
+        other = SimpleNamespace(db_path=self.radar.db_path, owner_id=2)
+        self.assertEqual(ai.task_states(self.radar), {})
+        ai.save_state(self.radar, "TG-1-1", "В работе")
+        self.assertEqual(ai.task_states(other), {})
+        self.assertEqual(ai.task_states(self.radar), {"TG-1-1": "В работе"})
+        with self.assertRaises(ValueError):
+            ai.save_state(self.radar, "TG-1-1", "wrong")
+
+    def test_late_response_cannot_replace_new_period(self):
+        from views.dashboard_pages.neural_view import neural_view
+        account = SimpleNamespace(radar=lambda: self.radar, user=lambda: {})
+        panel = neural_view(None, account).content
+        filters = panel.controls[2].content.controls
+        analyze = filters[2].controls[0].on_click
+        last_day = filters[1].controls[1].on_click
+        results = panel.controls[-1]
+        running, release = Event(), Event()
+
+        def fake_complete(rows):
+            body = rows[0][2]
+            if body == "А":
+                running.set()
+                release.wait(timeout=5)
+            return {"summary": body, "tasks": []}
+
+        async def repeat():
+            filters[1].controls[3].on_click(None)  # весь период
+            previous = asyncio.create_task(analyze(None))
+            try:
+                self.assertTrue(await asyncio.to_thread(running.wait, 3))
+                last_day(None)
+                await analyze(None)
+            finally:
+                release.set()
+                await previous
+            self.assertEqual([card.content.controls[-1].value for card in results.controls], ["Г"])
+            filters[0].value = "2"  # в этом чате за последний день нет сообщений
+            await analyze(None)
+            self.assertFalse(results.controls)
+
+        with patch.object(panel, "update"), patch.object(ai, "complete", fake_complete):
+            asyncio.run(repeat())
 
     def test_invalid_or_empty_period(self):
         for start, end in [("31.02.2026", ""), ("02.02.2026", "01.02.2026"), ("01.01.2026", "")]:
@@ -49,14 +108,18 @@ class NeuralTests(unittest.TestCase):
         response = post.return_value
         response.status_code = 200
         task = dict(source=1, title="Сдать", explanation="Сдать отчёт", minutes=90, deadline="завтра")
-        rows = [[1, "2026-02-01 12:00:00", "Сдать отчёт"]]
+        rows = [[1, "2026-02-01 12:00:00", "Сдать отчёт", 89123, 0]]
 
         def send():
             text = json.dumps(dict(summary="Отчёт", tasks=[task]))
             response.json.return_value = {"result": {"alternatives": [{"message": {"text": text}}]}}
             return ai.complete(rows)
 
-        self.assertEqual(send()["tasks"][0]["deadline"], "")
+        result = send()["tasks"][0]
+        self.assertEqual(result["deadline"], "")
+        self.assertEqual(result["priority"], "Средний")
+        self.assertEqual(result["criteria"], [])
+        self.assertNotIn("89123", str(post.call_args.kwargs["json"]))
         self.assertNotIn("test-key", str(post.call_args.kwargs["json"]))
         for key, bad in [("source", 2), ("minutes", -1), ("minutes", True), ("title", "")]:
             with patch.dict(task, {key: bad}), self.assertRaises(ai.AnalysisError):
